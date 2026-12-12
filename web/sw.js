@@ -1,5 +1,5 @@
 // Оболонка застосунку офлайн. Спершу мережа (щоб оновлення приходили одразу), без мережі — кеш.
-const CACHE = "rozklad-shell-v3";
+const CACHE = "rozklad-shell-v4";
 const SHELL = ["./", "index.html", "styles.css", "app.js", "config.js", "lib/timetable.js", "lib/icons.js",
   "manifest.webmanifest", "icons/icon-192.png", "icons/apple-touch-icon.png"];
 
@@ -26,7 +26,7 @@ self.addEventListener("fetch", (e) => {
       return res;
     }
     try {
-      const res = await fetch(e.request);
+      const res = await fetch(e.request, { cache: "no-cache" }); // оминаємо 10-хвилинний HTTP-кеш Pages
       if (res.ok) cache.put(e.request, res.clone());
       return res;
     } catch {
