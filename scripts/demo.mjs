@@ -32,6 +32,7 @@ function q(table) {
 export function createClient() {
   return {
     from: q,
+    rpc: async () => ({ data: true, error: null }),
     functions: { invoke: async () => ({ data: { results: [] }, error: null }) },
     auth: {
       getSession: async () => ({ data: { session: { user: { email: "demo@example.com" } } } }),

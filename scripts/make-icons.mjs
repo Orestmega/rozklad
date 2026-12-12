@@ -34,7 +34,7 @@ function segDist(px, py, ax, ay, bx, by) {
 function icon(scale) {
   return (x, y, s) => {
     const u = x / s, v = y / s;
-    let col = mix([232, 150, 62], [138, 74, 24], clamp((u + v) / 2)); // градієнт як у референсі
+    let col = mix([28, 28, 30], [8, 8, 9], clamp((u + v) / 2));
     const cx = 0.5, cy = 0.5, R = 0.29 * scale, w = 0.045 * scale;
     const d = Math.hypot(u - cx, v - cy);
     const ring = Math.abs(d - R) - w / 2;
