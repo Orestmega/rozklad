@@ -91,5 +91,10 @@ create policy "own settings" on public.user_settings for all to authenticated
 create policy "own day settings" on public.day_settings for all to authenticated
   using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
 
+-- Проєкт створено без автоматичних грантів для API, тому даємо лише потрібне.
 revoke all on public.lessons, public.timetable_fetches from anon;
 revoke all on public.attendance_rules, public.attendance_overrides, public.user_settings, public.day_settings from anon;
+grant select on public.lessons, public.timetable_fetches to authenticated;
+grant select, insert, update, delete on public.attendance_rules, public.attendance_overrides, public.user_settings, public.day_settings to authenticated;
+grant all on public.lessons, public.timetable_fetches, public.attendance_rules, public.attendance_overrides, public.user_settings, public.day_settings to service_role;
+grant usage, select on all sequences in schema public to service_role;

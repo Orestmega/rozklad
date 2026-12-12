@@ -22,7 +22,7 @@ const S = {
   loadedAt: null,
   offline: false,
   syncing: false,
-  login: { step: "email", email: "", busy: false, error: "" },
+  login: { step: "signup", email: "", busy: false, error: "" },
 };
 
 // ---------- Утиліти ----------
@@ -196,18 +196,13 @@ function renderLogin() {
   return `<section class="login">
     <img class="logo" src="icons/icon-192.png" alt="">
     <h1>Розклад</h1>
-    ${L.step === "email" ? `
-      <p class="sub">Увійди поштою: надішлю код.</p>
-      <form data-form="email">
-        <input class="field" type="email" name="email" autocomplete="email" inputmode="email" placeholder="пошта" value="${esc(L.email)}" required>
-        <button class="btn" ${L.busy ? "disabled" : ""}>${L.busy ? '<span class="spin"></span>' : "Надіслати код"}</button>
-      </form>` : `
-      <p class="sub">Код надіслано на ${esc(L.email)}.</p>
-      <form data-form="code">
-        <input class="field code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6,8}" maxlength="8" placeholder="······" required autofocus>
-        <button class="btn" ${L.busy ? "disabled" : ""}>${L.busy ? '<span class="spin"></span>' : "Увійти"}</button>
-      </form>
-      <p class="small-print"><button class="link" data-action="login-back">Інша пошта</button></p>`}
+    <p class="sub">${L.step === "signup" ? "Перший вхід: придумай пароль (від 8 символів). Обліковий запис може бути лише один — твій." : "Увійди, щоб бачити свій розклад."}</p>
+    <form data-form="${L.step === "signup" ? "signup" : "signin"}">
+      <input class="field" type="email" name="email" autocomplete="username" inputmode="email" placeholder="пошта" value="${esc(L.email)}" required>
+      <input class="field" type="password" name="password" autocomplete="${L.step === "signup" ? "new-password" : "current-password"}" minlength="8" placeholder="пароль" required>
+      <button class="btn" ${L.busy ? "disabled" : ""}>${L.busy ? '<span class="spin"></span>' : L.step === "signup" ? "Створити й увійти" : "Увійти"}</button>
+    </form>
+    <p class="small-print"><button class="link" data-action="login-mode">${L.step === "signup" ? "У мене вже є пароль" : "Перший вхід"}</button></p>
     ${L.error ? `<p class="small-print" style="color:var(--warn)">${esc(L.error)}</p>` : ""}
   </section>`;
 }
@@ -441,7 +436,10 @@ document.addEventListener("click", async (e) => {
     await sb.auth.signOut();
     localStorage.removeItem(CACHE_KEY);
     location.reload();
-  } else if (act === "login-back") { S.login = { step: "email", email: "", busy: false, error: "" }; render(); }
+  } else if (act === "login-mode") {
+    S.login = { ...S.login, step: S.login.step === "signup" ? "signin" : "signup", error: "" };
+    render();
+  }
 });
 
 document.addEventListener("submit", async (e) => {
@@ -449,16 +447,14 @@ document.addEventListener("submit", async (e) => {
   const f = e.target;
   const L = S.login;
   L.busy = true; L.error = ""; render();
-  if (f.dataset.form === "email") {
-    L.email = f.email.value.trim();
-    const { error } = await sb.auth.signInWithOtp({ email: L.email, options: { shouldCreateUser: false } });
-    L.busy = false;
-    if (error) L.error = "Не вдалося надіслати код: " + error.message;
-    else L.step = "code";
-  } else {
-    const { error } = await sb.auth.verifyOtp({ email: L.email, token: f.code.value.trim(), type: "email" });
-    L.busy = false;
-    if (error) L.error = "Код не підійшов. Спробуй ще раз.";
+  L.email = f.email.value.trim();
+  const creds = { email: L.email, password: f.password.value };
+  const { error } = f.dataset.form === "signup" ? await sb.auth.signUp(creds) : await sb.auth.signInWithPassword(creds);
+  L.busy = false;
+  if (error) {
+    L.error = f.dataset.form === "signup"
+      ? (/database error|закрито/i.test(error.message) ? "Обліковий запис уже створено. Натисни «У мене вже є пароль»." : "Не вдалося: " + error.message)
+      : "Неправильна пошта або пароль.";
   }
   render();
 });
