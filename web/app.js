@@ -68,17 +68,28 @@ function toast(msg, ok = false) {
 // ---------- Тема ----------
 const THEME_KEY = "rozklad-theme";
 const getTheme = () => localStorage.getItem(THEME_KEY) ?? "auto";
+const PALETTE_KEY = "rozklad-palette";
+const PALETTES = [
+  { id: "atlas", name: "Атлас", a: "#0a2540", b: "#17518a", dot: "#8fd3ff" },
+  { id: "coral", name: "Корал", a: "#ff6a3d", b: "#d9305e", dot: "#ffffff" },
+  { id: "forest", name: "Ліс", a: "#0f3d2e", b: "#1d6a4f", dot: "#a8f0c6" },
+  { id: "lime", name: "Лайм", a: "#1b1e13", b: "#0e100a", dot: "#d4ff4f" },
+  { id: "mono", name: "Графіт", a: "#000000", b: "#3a3a3a", dot: "#ffffff" },
+];
+const getPalette = () => localStorage.getItem(PALETTE_KEY) ?? "atlas";
+function syncThemeColor() {
+  const bg = getComputedStyle(document.body).backgroundColor;
+  for (const m of document.querySelectorAll('meta[name="theme-color"]')) { m.content = bg; m.removeAttribute("media"); }
+}
 function applyTheme(t) {
   const root = document.documentElement;
   if (t === "auto") delete root.dataset.theme; else root.dataset.theme = t;
-  const dark = t === "dark" || (t === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
-  for (const m of document.querySelectorAll('meta[name="theme-color"]')) {
-    m.content = dark ? "#000000" : "#ffffff";
-    if (t !== "auto") m.removeAttribute("media");
-  }
+  root.dataset.palette = getPalette();
+  syncThemeColor();
 }
-function setTheme(t, x, y) {
-  localStorage.setItem(THEME_KEY, t);
+function setLook(kind, value, x, y) {
+  localStorage.setItem(kind === "palette" ? PALETTE_KEY : THEME_KEY, value);
+  const t = getTheme();
   const go = () => { applyTheme(t); render({ keepScroll: true }); };
   if (!document.startViewTransition || reduceMotion.matches) return go();
   const r = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
@@ -211,7 +222,9 @@ function render({ keepScroll = false, animate = false } = {}) {
     view.innerHTML = renderLogin();
   } else {
     tabbar.hidden = false;
-    tabbar.querySelectorAll("a").forEach((a) => (a.dataset.tab === S.tab ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")));
+    const tabs = [...tabbar.querySelectorAll("a")];
+    tabs.forEach((a) => (a.dataset.tab === S.tab ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")));
+    tabbar.style.setProperty("--k", tabs.findIndex((a) => a.dataset.tab === S.tab));
     const page = S.loaded ? { today: renderToday, week: renderWeek, map: renderMap, settings: renderSettings }[S.tab] : renderSkeleton;
     view.innerHTML = page();
   }
@@ -419,7 +432,9 @@ function renderSettings() {
     </div>
     <p class="note">Підгрупа лише підказує вибір для нових занять. Вже вибране не змінюється.</p>
     <h2>Вигляд</h2>
-    <div class="group set">
+    <div class="group swatches">${PALETTES.map((p) => `<button class="swatch" data-action="palette" data-v="${p.id}" aria-pressed="${getPalette() === p.id}">
+        <i style="background:linear-gradient(150deg, ${p.a}, ${p.b});--dot:${p.dot}"></i>${p.name}</button>`).join("")}</div>
+    <div class="group set" style="margin-top:10px">
       <div class="row"><span>Тема</span>
         <div class="seg wide" style="--n:3;--k:${["auto", "light", "dark"].indexOf(getTheme())}">${[["auto", "Авто"], ["light", "Світла"], ["dark", "Темна"]].map(([v, t]) => `<button data-action="theme" data-v="${v}" aria-pressed="${getTheme() === v}">${t}</button>`).join("")}</div></div>
     </div>
@@ -438,6 +453,7 @@ function openSheet(l, attend) {
   const a = attendance(l);
   $("#sheet-root").innerHTML = `<div class="backdrop" data-action="sheet-close"></div>
     <div class="sheet" role="dialog" aria-modal="true">
+      <div class="grab"></div>
       <div class="sbadge">${subjectIcon(l.subject)}</div>
       <h3>${attend ? "Ходжу" : "Не ходжу"} на «${esc(l.subject)}»</h3>
       <p>${esc(l.type)} · ${hm(l.start_time)} · ${esc(subgroupLabel(l.subgroup))}</p>
@@ -484,7 +500,9 @@ document.addEventListener("click", async (e) => {
     const { error } = await sb.from("user_settings").upsert({ subgroup: S.settings.subgroup, updated_at: new Date().toISOString() });
     if (error) toast("Не вдалося зберегти");
   } else if (act === "theme") {
-    setTheme(t.dataset.v, e.clientX || innerWidth / 2, e.clientY || innerHeight / 2);
+    setLook("theme", t.dataset.v, e.clientX || innerWidth / 2, e.clientY || innerHeight / 2);
+  } else if (act === "palette") {
+    setLook("palette", t.dataset.v, e.clientX || innerWidth / 2, e.clientY || innerHeight / 2);
   } else if (act === "logout") {
     await sb.auth.signOut();
     localStorage.removeItem(CACHE_KEY);

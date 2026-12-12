@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" id="tc-light">
-  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)" id="tc-dark">
+  <meta name="theme-color" content="#eef3f8" media="(prefers-color-scheme: light)" id="tc-light">
+  <meta name="theme-color" content="#061a2e" media="(prefers-color-scheme: dark)" id="tc-dark">
   <meta name="color-scheme" content="light dark">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
@@ -16,7 +16,7 @@
   <link rel="icon" type="image/png" href="icons/icon-192.png">
   <link rel="stylesheet" href="styles.css">
   <script>
-    { const t = localStorage.getItem("rozklad-theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; }
+    { const r = document.documentElement, t = localStorage.getItem("rozklad-theme"); if (t === "light" || t === "dark") r.dataset.theme = t; r.dataset.palette = localStorage.getItem("rozklad-palette") || "atlas"; }
   </script>
   <script type="module" src="app.js"></script>
 </head>
@@ -26,6 +26,7 @@
   </div>
   <main id="view" class="view" aria-live="polite"></main>
   <nav id="tabbar" class="tabbar" hidden>
+    <i class="ind" aria-hidden="true"></i>
     <a href="#today" data-tab="today"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg><span>Сьогодні</span></a>
     <a href="#week" data-tab="week"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="3.5"/><path d="M3.5 10h17M8.5 3v4M15.5 3v4"/></svg><span>Тиждень</span></a>
     <a href="#map" data-tab="map"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/></svg><span>Карта</span></a>
