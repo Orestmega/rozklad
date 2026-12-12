@@ -1,0 +1,276 @@
+<!DOCTYPE html><html><head><meta http-equiv="X-UA-Compatible" content="IE=edge,chrome=1" /><meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="keywords" content="" /><meta name="author" content="ПП Політек-Софт" /><meta name="description" content="ПС-Розклад v.5.4" /><meta http-equiv="Content-Type" content="text/html; charset=windows-1251" /><title>ПС-Розклад v.5.4</title><link rel="stylesheet" href="./../assets/vendor/inter/inter.min.css" /><link rel="stylesheet" href="./../assets/vendor/bootstrap5-conca/css/bootstrap.min.css" /><link rel="stylesheet" href="./../assets/vendor/bootstrap5-conca/css/conca.min.css" /><link rel="stylesheet" href="./../assets/vendor/font-awesome7/css/all.min.css" /><link rel="stylesheet" href="./../assets/css/common_5.min.css?v=20261109-5" /><link rel="stylesheet" href="./../assets/css/timetable_add.css" /><script type="text/javascript" src="./../assets/vendor/bootstrap5/js/bootstrap.bundle.min.js"></script><script src="./../assets/js/session-guard.min.js?v=20261107-2"></script></head><body class="d-flex flex-column min-vh-100"><!-- PathDBTimeTable --><div id="wrap" class="flex-grow-1 py-4"><div class="container-fluid"><div class="container"><div class="card pf16 shadow-xl"><div class="card-body"><style>
+.remote_work{font-weight: bold;}
+</style>
+<div class="d-print-none">
+	<h3 class="text-center">Розклад занять</h3>
+	<h4 class="text-center">Львівський національний університет імені Івана Франка</h4>
+
+	
+	
+	
+
+	<div class="pb-2 mb-3 border-bottom">
+		<form enctype="application/x-www-form-urlencoded" name="setVedP" id="setVedP" method="post" action="./timetable.cgi?n=700">
+
+			<div class="mb-3">
+				<select name="faculty" id="faculty" class="form-select"><option value="0">Оберіть факультет</option><option value="1021">Педагогічний фаховий коледж Львівського національного університету імені Івана Франка</option><option value="1024">Загальноуніверситетські кафедри</option><option value="1025">Аспірантура</option><option value="1001">Біологічний факультет</option><option value="1002">Географічний факультет</option><option value="1003">Геологічний факультет</option><option value="1004">Економічний факультет</option><option value="1005">Факультет електроніки та комп`ютерних технологій</option><option value="1006">Факультет журналістики</option><option value="1007">Факультет іноземних мов</option><option value="1008">Історичний факультет</option><option value="1009">Факультет культури і мистецтв</option><option value="1010">Факультет міжнародних відносин</option><option value="1011">Механіко-математичний факультет</option><option value="1012">Факультет педагогічної освіти</option><option value="1013">Факультет прикладної математики та інформатики</option><option value="1014">Факультет управління фінансами та бізнесу</option><option value="1015">Фізичний факультет</option><option value="1016">Філологічний факультет</option><option value="1017">Філософський факультет</option><option value="1018">Хімічний факультет</option><option value="1019">Юридичний факультет</option><option value="1020">Інститут післядипломної освіти та доуніверситетської підготовки</option></select>
+			</div>
+
+			<div class="row">
+				<div class="col-12 col-sm-4">
+					<input type="text" name="teacher" id="teacher" value="" class="form-control" placeholder="ПІБ викладача" autocomplete="off" />
+				</div>
+
+				<div class="col-12 col-sm-4">
+					<div class="mb-3">
+						<select name="course" id="course" class="form-select"><option value="0">Оберіть курс</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option></select>
+					</div>
+				</div>
+
+				<div class="col-12 col-sm-4">
+					<div class="mb-3">
+						<input type="text" name="group" id="group" value="ФЕС-31с" placeholder="Назва групи" class="form-control" autocomplete="off" />
+					</div>
+				</div>
+			</div>
+
+			<div class="row mt-3">
+				<div class="col-12 col-md-3">
+					<div class="mb-3">
+						<div class="input-group">
+							<span class="input-group-text">з дати:</span>
+							<input type="text" name="sdate" id="sdate" value="14.12.2026" class="form-control form-control-sm" placeholder="дд.мм.рррр" maxlength="10" />
+						</div>
+					</div>
+				</div>
+
+				<div class="col-12 col-md-3">
+					<div class="mb-3">
+						<div class="input-group">
+							<span class="input-group-text">до дати:</span>
+							<input type="text" name="edate" id="edate" value="20.12.2026" class="form-control form-control-sm" placeholder="дд.мм.рррр" maxlength="10" />
+						</div>
+					</div>
+				</div>
+
+				<div class="col-12 col-md-6 text-end">
+					<button type="submit" class="btn btn-success">Показати розклад занять</button>
+				</div>
+			</div>
+
+			<input type="hidden" name="n" value="700" />
+		</form>
+	</div>
+</div>
+
+<link rel="stylesheet" href="./../assets/vendor/datepicker/css/datepicker-bs5.min.css" />
+<script src="./../assets/vendor/imask/imask.min.js"></script>
+<script src="./../assets/vendor/datepicker/js/datepicker-full.min.js"></script>
+<script src="./../assets/vendor/datepicker/js/locale-uk.js"></script>
+<script src="./../assets/js/autocomplete.min.js?v=20261202-1"></script>
+<script>
+(function () {
+	function formatDate(date) {
+		var day = date.getDate();
+		var month = date.getMonth() + 1;
+		var year = date.getFullYear();
+		if (day < 10) day = '0' + day;
+		if (month < 10) month = '0' + month;
+		return [day, month, year].join('.');
+	}
+
+	function parseDate(str) {
+		var parts = str.split('.');
+		return new Date(parts[2], parts[1] - 1, parts[0]);
+	}
+
+	var dateMaskOptions = {
+		mask: Date,
+		pattern: 'd.m.Y',
+		blocks: {
+			d: { mask: IMask.MaskedRange, from: 1, to: 31, maxLength: 2 },
+			m: { mask: IMask.MaskedRange, from: 1, to: 12, maxLength: 2 },
+			Y: { mask: IMask.MaskedRange, from: 1900, to: 2999 }
+		},
+		format: formatDate,
+		parse: parseDate
+	};
+
+	var sdateEl = document.getElementById('sdate');
+	var edateEl = document.getElementById('edate');
+
+	var sdateMask = IMask(sdateEl, dateMaskOptions);
+	var edateMask = IMask(edateEl, dateMaskOptions);
+
+	var datepickerOptions = {
+		language: 'uk',
+		format: 'dd.mm.yyyy',
+		autohide: true,
+		todayHighlight: true,
+		weekStart: 1
+	};
+
+	var sdatePicker = new Datepicker(sdateEl, datepickerOptions);
+	var edatePicker = new Datepicker(edateEl, datepickerOptions);
+
+	sdateEl.addEventListener('changeDate', function () { sdateMask.updateValue(); });
+	edateEl.addEventListener('changeDate', function () { edateMask.updateValue(); });
+
+	var facultyEl = document.getElementById('faculty');
+	var courseEl = document.getElementById('course');
+
+	new SimpleAutocomplete(document.getElementById('teacher'), {
+		minChars: 3,
+		deferMs: 50,
+		serviceUrl: './timetable.cgi?n=701&lev=141',
+		params: function () {
+			return { faculty: facultyEl ? facultyEl.value : '' };
+		}
+	});
+
+	new SimpleAutocomplete(document.getElementById('group'), {
+		minChars: 2,
+		deferMs: 50,
+		serviceUrl: './timetable.cgi?n=701&lev=142',
+		params: function () {
+			return {
+				faculty: facultyEl ? facultyEl.value : '',
+				course: courseEl ? courseEl.value : ''
+			};
+		}
+	});
+})();
+</script>
+
+
+
+<div class="container">
+	<h4 class="d-none d-sm-block">Розклад групи <a title="Постійне посилання на тижневий розклад" href="./timetable.cgi?n=700&group=-1236&sdate=14.12.2026&edate=20.12.2026">ФЕС-31с</a> з 14.12.2026 по 20.12.2026</h4>
+	<h4 class="d-block d-sm-none text-center">Розклад групи<br> <a class="rozklad-title-sm" title="Постійне посилання на тижневий розклад" href="./timetable.cgi?n=700&group=-1236&sdate=14.12.2026&edate=20.12.2026">ФЕС-31с</a><br> з 14.12.2026 по 20.12.2026</h4>
+
+	
+	
+
+	<div class="row">
+	
+		<div class="col-12 col-sm-6">
+			<h4>14.12.2026 <small>Понеділок</small></h4>
+			<div class="table-responsive">
+				<table class="table table-bordered table-striped table-sm">
+					<tbody>
+					
+						<tr><td>1</td><td>08:30<br>09:50</td><td class="rozklad-cell-text"> </td></tr>
+					
+						<tr><td>2</td><td>10:10<br>11:30</td><td class="rozklad-cell-text"> </td></tr>
+					
+						<tr><td>3</td><td>11:50<br>13:10</td><td class="rozklad-cell-text"><span class="p_name">Інноваційний менеджмент</span> (<span class="p_type_name">ПрС</span>)<br> <span class="t_name">доцент Бігдай Володимир Гаррійович</span> <span class="gr2_name">Збірна група </span><br> <span class="room_name"> 3/Б</span><br> <br><span class="p_name">Людина і космос</span> (<span class="p_type_name">Л</span>)<br> <span class="t_name">зав. кафедрою Бабський Андрій Мирославович</span> <span class="gr2_name">Збірна група </span><br> <span class="room_name">333/Е</span><br> </td></tr>
+					
+						<tr><td>4</td><td>13:30<br>14:50</td><td class="rozklad-cell-text"><span class="p_name">Гормони - хімія тіла і відчуттів</span> (<span class="p_type_name">Л</span>)<br> <span class="t_name">доцент Сабадашка Марія Володимирівна</span> <span class="gr2_name">Збірна група </span><br> <span class="room_name">332/Е</span><br> <br><span class="p_name">Вступ до веброзробки (Introduction to Web Development)</span> (<span class="p_type_name">ПрС</span>)<br> <span class="t_name">доцент Білик Роман Миколайович</span> <span class="gr2_name">Збірна група </span><br> <span class="room_name">19/З</span><br> </td></tr>
+					
+						<tr><td>5</td><td>15:05<br>16:25</td><td class="rozklad-cell-text"><span class="p_name">Веб-технології</span> (<span class="p_type_name">Лаб</span>)<br> <span class="t_name">асистент Жишкович Андрій Володимирович</span> <span class="gr2_name"> (підгр. 1) </span><br> <span class="room_name">N11/Б</span><br> <br><span class="p_name">Основи паралельних і розподілених обчислень</span> (<span class="p_type_name">Лаб</span>)<br> <span class="t_name">асистент Кулик Петро Русланович</span> <span class="gr2_name"> (підгр. 2) </span><br> <span class="room_name">№5/Б</span><br> </td></tr>
+					
+						<tr><td>6</td><td>16:40<br>18:00</td><td class="rozklad-cell-text"><span class="p_name">Основи паралельних і розподілених обчислень</span> (<span class="p_type_name">Лаб</span>)<br> <span class="t_name">асистент Кулик Петро Русланович</span> <span class="gr2_name"> (підгр. 1) </span><br> <span class="room_name">№5/Б</span><br> <br><span class="p_name">Веб-технології</span> (<span class="p_type_name">Лаб</span>)<br> <span class="t_name">асистент Жишкович Андрій Володимирович</span> <span class="gr2_name"> (підгр. 2) </span><br> <span class="room_name">N11/Б</span><br> </td></tr>
+					
+					</tbody>
+				</table>
+			</div>
+		</div>
+	
+		<div class="col-12 col-sm-6">
+			<h4>15.12.2026 <small>Вівторок</small></h4>
+			<div class="table-responsive">
+				<table class="table table-bordered table-striped table-sm">
+					<tbody>
+					
+						<tr><td>1</td><td>08:30<br>09:50</td><td class="rozklad-cell-text"><span class="p_name">Мова програмування Java</span> (<span class="p_type_name">Л</span>)<br> <span class="t_name">доцент Франів Володимир Андрійович</span> <span class="gr2_name">спец. підгр. </span><br> <span class="room_name">129/Т</span><br> </td></tr>
+					
+						<tr><td>2</td><td>10:10<br>11:30</td><td class="rozklad-cell-text"><span class="p_name">Мова програмування Java</span> (<span class="p_type_name">Лаб</span>)<br> <span class="t_name">доцент Франів Володимир Андрійович</span> <span class="gr2_name">спец. підгр. </span><br> <span class="room_name">324/Т</span><br> </td></tr>
+					
+						<tr><td>3</td><td>11:50<br>13:10</td><td class="rozklad-cell-text"><span class="p_name">Основи паралельних і розподілених обчислень</span> (<span class="p_type_name">Л</span>)<br> <span class="t_name">зав. кафедрою Шувар Роман Ярославович</span>  <span class="room_name"> 2/Б</span><br> </td></tr>
+					
+						<tr><td>4</td><td>13:30<br>14:50</td><td class="rozklad-cell-text"><span class="p_name">Вбудовані і мобільні операційні системи</span> (<span class="p_type_name">Л</span>)<br> <span class="t_name">доцент Павлик Михайло Романович</span> <span class="gr2_name">спец. підгр. </span><br> <span class="room_name">204/Б</span><br> </td></tr>
+					
+						<tr><td>5</td><td>15:05<br>16:25</td><td class="rozklad-cell-text"><span class="p_name">Вбудовані і мобільні операційні системи</span> (<span class="p_type_name">Лаб</span>)<br> <span class="t_name">доцент Павлик Михайло Романович</span> <span class="gr2_name">спец. підгр. </span><br> <span class="room_name">№14/Б</span><br> </td></tr>
+					
+						<tr><td>6</td><td>16:40<br>18:00</td><td class="rozklad-cell-text"> </td></tr>
+					
+					</tbody>
+				</table>
+			</div>
+		</div>
+	
+		<div class="col-12 col-sm-6">
+			<h4>16.12.2026 <small>Середа</small></h4>
+			<div class="table-responsive">
+				<table class="table table-bordered table-striped table-sm">
+					<tbody>
+					
+						<tr><td>1</td><td>08:30<br>09:50</td><td class="rozklad-cell-text"> </td></tr>
+					
+						<tr><td>2</td><td>10:10<br>11:30</td><td class="rozklad-cell-text"> </td></tr>
+					
+						<tr><td>3</td><td>11:50<br>13:10</td><td class="rozklad-cell-text"> </td></tr>
+					
+						<tr><td>4</td><td>13:30<br>14:50</td><td class="rozklad-cell-text"> </td></tr>
+					
+						<tr><td>5</td><td>15:05<br>16:25</td><td class="rozklad-cell-text"><span class="p_name">Веб-технології</span> (<span class="p_type_name">Л</span>)<br> <span class="t_name">асистент Жишкович Андрій Володимирович</span>  <span class="room_name"> 2/Б</span><br> </td></tr>
+					
+						<tr><td>6</td><td>16:40<br>18:00</td><td class="rozklad-cell-text"><span class="p_name">Комп`ютерна лінгвістика</span> (<span class="p_type_name">Л</span>)<br> <span class="t_name">професор Кушнір Олег Степанович</span>  <span class="room_name"> 2/Б</span><br> </td></tr>
+					
+					</tbody>
+				</table>
+			</div>
+		</div>
+	
+		<div class="col-12 col-sm-6">
+			<h4>17.12.2026 <small>Четвер</small></h4>
+			<div class="table-responsive">
+				<table class="table table-bordered table-striped table-sm">
+					<tbody>
+					
+						<tr><td>1</td><td>08:30<br>09:50</td><td class="rozklad-cell-text"> </td></tr>
+					
+						<tr><td>2</td><td>10:10<br>11:30</td><td class="rozklad-cell-text"><span class="p_name">Системи машинного навчання</span> (<span class="p_type_name">Лаб</span>)<br> <span class="t_name">доцент Колич Ігор Іванович</span> <span class="gr2_name"> (підгр. 2) </span><br> <span class="room_name">№9/Б</span><br> </td></tr>
+					
+						<tr><td>3</td><td>11:50<br>13:10</td><td class="rozklad-cell-text"> </td></tr>
+					
+						<tr><td>4</td><td>13:30<br>14:50</td><td class="rozklad-cell-text"><span class="p_name">Гормони - хімія тіла і відчуттів</span> (<span class="p_type_name">ПрС</span>)<br> <span class="t_name">доцент Сабадашка Марія Володимирівна</span> <span class="gr2_name">Збірна група </span><br> <span class="room_name">202/С</span><br> </td></tr>
+					
+						<tr><td>5</td><td>15:05<br>16:25</td><td class="rozklad-cell-text"><span class="p_name">Системи машинного навчання</span> (<span class="p_type_name">Л</span>)<br> <span class="t_name">доцент Колич Ігор Іванович</span>  <span class="room_name"> 4/Б</span><br> </td></tr>
+					
+						<tr><td>6</td><td>16:40<br>18:00</td><td class="rozklad-cell-text"><span class="p_name">Системи машинного навчання</span> (<span class="p_type_name">Лаб</span>)<br> <span class="t_name">доцент Колич Ігор Іванович</span> <span class="gr2_name"> (підгр. 1) </span><br> <span class="room_name">№9/Б</span><br> </td></tr>
+					
+					</tbody>
+				</table>
+			</div>
+		</div>
+	
+		<div class="col-12 col-sm-6">
+			<h4>18.12.2026 <small>П'ятниця</small></h4>
+			<div class="table-responsive">
+				<table class="table table-bordered table-striped table-sm">
+					<tbody>
+					
+						<tr><td>1</td><td>08:30<br>09:50</td><td class="rozklad-cell-text"> </td></tr>
+					
+						<tr><td>2</td><td>10:10<br>11:30</td><td class="rozklad-cell-text"><span class="p_name">Комп`ютерна лінгвістика</span> (<span class="p_type_name">Лаб</span>)<br> <span class="t_name">асистент Васюта Василь Михайлович</span> <span class="gr2_name"> (підгр. 1) </span><br> <span class="room_name">N12/Т</span><br> </td></tr>
+					
+						<tr><td>3</td><td>11:50<br>13:10</td><td class="rozklad-cell-text"><span class="p_name">1. Хмарні сервіси</span> (<span class="p_type_name">Лаб</span>)<br> <span class="t_name">асистент Ляшкевич Марія Юріївна</span> <span class="gr2_name"> (підгр. 1) </span><br> <span class="room_name">N11/Б</span><br> </td></tr>
+					
+						<tr><td>4</td><td>13:30<br>14:50</td><td class="rozklad-cell-text"><span class="p_name">1. Хмарні сервіси</span> (<span class="p_type_name">Л</span>)<br> <span class="t_name">асистент Ляшкевич Марія Юріївна</span>  <span class="room_name"> 4/Б</span><br> </td></tr>
+					
+						<tr><td>5</td><td>15:05<br>16:25</td><td class="rozklad-cell-text"><span class="p_name">1. Хмарні сервіси</span> (<span class="p_type_name">Лаб</span>)<br> <span class="t_name">асистент Ляшкевич Марія Юріївна</span> <span class="gr2_name"> (підгр. 2) </span><br> <span class="room_name">N11/Б</span><br> </td></tr>
+					
+						<tr><td>6</td><td>16:40<br>18:00</td><td class="rozklad-cell-text"><span class="p_name">Комп`ютерна лінгвістика</span> (<span class="p_type_name">Лаб</span>)<br> <span class="t_name">асистент Васюта Василь Михайлович</span> <span class="gr2_name"> (підгр. 2) </span><br> <span class="room_name">№7/Т</span><br> </td></tr>
+					
+					</tbody>
+				</table>
+			</div>
+		</div>
+	
+	</div>
+</div>
+
+
+
+</div></div></div></div></div><div id="footer" class="border-top py-2"><div class="container"><p class="text-muted credit mb-0 small">© ПП <a href="http://politek-soft.kiev.ua" target="_blank">Політек-софт</a></p></div></div></body></html>

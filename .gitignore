@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+supabase/.temp/
+supabase/.branches/
+*.local.*
+secrets/
+demo/
+prompt_rozklad_app.md
+photo_*.jpg
