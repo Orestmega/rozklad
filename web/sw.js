@@ -34,3 +34,27 @@ self.addEventListener("fetch", (e) => {
     }
   })());
 });
+
+// ---------- Push-сповіщення ----------
+// Вміст у форматі Declarative Web Push: { web_push: 8030, notification: { title, body, navigate, tag } }.
+self.addEventListener("push", (e) => {
+  let d = {};
+  try { d = e.data ? e.data.json() : {}; } catch { d = { notification: { title: "Розклад", body: e.data?.text() ?? "" } }; }
+  const n = d.notification ?? d;
+  e.waitUntil(self.registration.showNotification(n.title ?? "Розклад", {
+    body: n.body ?? "",
+    tag: n.tag,
+    icon: "icons/icon-192.png",
+    badge: "icons/icon-192.png",
+    data: { url: n.navigate ?? "./#today" },
+  }));
+});
+self.addEventListener("notificationclick", (e) => {
+  e.notification.close();
+  const url = new URL(e.notification.data?.url ?? "./#today", self.location.href).href;
+  e.waitUntil((async () => {
+    const wins = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    for (const w of wins) { if ("focus" in w) { await w.focus(); if ("navigate" in w) await w.navigate(url).catch(() => {}); return; } }
+    await self.clients.openWindow(url);
+  })());
+});

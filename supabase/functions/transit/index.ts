@@ -47,6 +47,7 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: CORS });
   const userId = await userFrom(req);
   if (!userId) return json({ error: "unauthorized" }, 401);
+  const all = new URL(req.url).searchParams.get("all") === "1";
 
   const now = Date.now();
   const nowSec = Math.floor(now / 1000);
@@ -56,10 +57,10 @@ Deno.serve(async (req) => {
   const { data: options, error } = await admin.from("commute_options").select("*").eq("user_id", userId).eq("enabled", true).order("priority");
   if (error) return json({ error: error.message }, 500);
   const routeIds = [...new Set(options.flatMap((o: any) => o.route_ids))];
-  const stopIds = [...new Set(options.flatMap((o: any) => [o.board_stop_id, o.alight_stop_id]))];
+  const stopIds = [...new Set(options.flatMap((o: any) => [o.board_stop_id, o.alight_stop_id]).filter(Boolean))];
   const [{ data: stops }, { data: routes }, f] = await Promise.all([
     admin.from("gtfs_stops").select("*").in("stop_id", stopIds.length ? stopIds : ["-"]),
-    admin.from("gtfs_routes").select("route_id,short_name,long_name").in("route_id", routeIds.length ? routeIds : ["-"]),
+    all ? admin.from("gtfs_routes").select("route_id,short_name,long_name") : admin.from("gtfs_routes").select("route_id,short_name,long_name").in("route_id", routeIds.length ? routeIds : ["-"]),
     feeds(),
   ]);
   const stopById = new Map((stops ?? []).map((s: any) => [s.stop_id, s]));
@@ -71,8 +72,8 @@ Deno.serve(async (req) => {
   const rtOk = rtAge !== null && rtAge <= FRESH_SEC;
 
   const vehicles = (f.vehicles?.vehicles ?? [])
-    .filter((v: any) => routeIds.includes(v.routeId) && nowSec - v.timestamp <= 600)
-    .map((v: any) => ({ ...v, route: routeById.get(v.routeId)?.short_name ?? v.routeId, age: nowSec - v.timestamp, fresh: nowSec - v.timestamp <= FRESH_SEC }));
+    .filter((v: any) => (all ? nowSec - v.timestamp <= FRESH_SEC : routeIds.includes(v.routeId) && nowSec - v.timestamp <= 600))
+    .map((v: any) => ({ ...v, mine: routeIds.includes(v.routeId), route: routeById.get(v.routeId)?.short_name ?? v.routeId, age: nowSec - v.timestamp, fresh: nowSec - v.timestamp <= FRESH_SEC }));
 
   // Прогнози з trip_updates: рейс → час на кожній зупинці.
   const rt = new Map<string, Map<string, number>>();
@@ -82,22 +83,22 @@ Deno.serve(async (req) => {
   }
 
   const out = await Promise.all(options.map(async (o: any) => {
-    const { data: sched } = await admin.rpc("scheduled_departures", {
-      board: o.board_stop_id, alight: o.alight_stop_id, routes: o.route_ids, day: today,
-      from_sec: secOfDay - 30 * 60, to_sec: secOfDay + 3 * 3600,
-    });
+    const win = { routes: o.route_ids, day: today, from_sec: secOfDay - 30 * 60, to_sec: secOfDay + 3 * 3600 };
+    const { data: sched } = o.alight_stop_id
+      ? await admin.rpc("scheduled_departures", { board: o.board_stop_id, alight: o.alight_stop_id, ...win })
+      : await admin.rpc("scheduled_board_departures", { board: o.board_stop_id, ...win });
     const seen = new Set<string>();
     const deps: any[] = [];
     for (const s of sched ?? []) {
       seen.add(s.trip_id);
       const planned = kyivEpoch(today, s.dep_sec);
-      const ride = (s.arr_sec - s.dep_sec) * 1000;
+      const ride = s.arr_sec != null ? (s.arr_sec - s.dep_sec) * 1000 : null;
       const live = rt.get(s.trip_id)?.get(o.board_stop_id);
-      const liveArr = rt.get(s.trip_id)?.get(o.alight_stop_id);
+      const liveArr = o.alight_stop_id ? rt.get(s.trip_id)?.get(o.alight_stop_id) : undefined;
       const dep = live ?? planned;
       deps.push({
         tripId: s.trip_id, route: routeById.get(s.route_id)?.short_name ?? s.route_id, routeId: s.route_id,
-        dep, arr: liveArr ?? dep + ride, planned, source: live ? "gps" : "schedule",
+        dep, arr: liveArr ?? (ride != null ? dep + ride : null), planned, source: live ? "gps" : "schedule",
         delayMin: live ? Math.round((live - planned) / 60000) : null,
       });
     }
@@ -107,12 +108,12 @@ Deno.serve(async (req) => {
       const trip = f.trips.trips.find((t: any) => t.tripId === tripId);
       if (!o.route_ids.includes(trip.routeId)) continue;
       const dep = times.get(o.board_stop_id)!;
-      deps.push({ tripId, route: routeById.get(trip.routeId)?.short_name ?? trip.routeId, routeId: trip.routeId, dep, arr: times.get(o.alight_stop_id) ?? null, planned: null, source: "gps", delayMin: null });
+      deps.push({ tripId, route: routeById.get(trip.routeId)?.short_name ?? trip.routeId, routeId: trip.routeId, dep, arr: o.alight_stop_id ? (times.get(o.alight_stop_id) ?? null) : null, planned: null, source: "gps", delayMin: null });
     }
     const upcoming = deps.filter((d) => d.dep >= now - 60_000).sort((a, b) => a.dep - b.dep).slice(0, 8);
     return {
       id: o.id, building: o.building, note: o.note, walkToMin: o.walk_to_min, walkFromMin: o.walk_from_min,
-      board: stopById.get(o.board_stop_id) ?? { stop_id: o.board_stop_id }, alight: stopById.get(o.alight_stop_id) ?? { stop_id: o.alight_stop_id },
+      board: stopById.get(o.board_stop_id) ?? { stop_id: o.board_stop_id }, alight: o.alight_stop_id ? (stopById.get(o.alight_stop_id) ?? { stop_id: o.alight_stop_id }) : null,
       routes: o.route_ids.map((id: string) => ({ id, short: routeById.get(id)?.short_name ?? id, name: routeById.get(id)?.long_name ?? "" })),
       departures: upcoming,
     };
