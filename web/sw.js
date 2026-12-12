@@ -1,6 +1,6 @@
 // Оболонка застосунку офлайн. Спершу мережа (щоб оновлення приходили одразу), без мережі — кеш.
 const CACHE = "rozklad-shell-v4";
-const SHELL = ["./", "index.html", "styles.css", "app.js", "config.js", "lib/timetable.js", "lib/icons.js",
+const SHELL = ["./", "index.html", "styles.css", "app.js", "config.js", "lib/timetable.js", "lib/icons.js", "lib/dotmatrix.js",
   "manifest.webmanifest", "icons/icon-192.png", "icons/apple-touch-icon.png"];
 
 self.addEventListener("install", (e) => {

@@ -2,6 +2,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.120.0";
 import { CONFIG } from "./config.js";
 import { kyivToday, mondayOf, addDays } from "./lib/timetable.js";
 import { icon, subjectIcon } from "./lib/icons.js";
+import { dotMatrix } from "./lib/dotmatrix.js";
 
 const sb = createClient(CONFIG.supabaseUrl, CONFIG.supabaseKey, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false },
@@ -54,12 +55,39 @@ function plural(n, one, few, many) {
   if (a >= 2 && a <= 4 && (b < 12 || b > 14)) return few;
   return many;
 }
-function toast(msg) {
+function toast(msg, ok = false) {
   const el = $("#toast");
-  el.textContent = msg;
+  el.innerHTML = `${icon(ok ? "check" : "alert")}<span></span>`;
+  el.lastChild.textContent = msg;
   el.hidden = false;
+  el.style.animation = "none"; void el.offsetWidth; el.style.animation = "";
   clearTimeout(toast.t);
   toast.t = setTimeout(() => (el.hidden = true), 2600);
+}
+
+// ---------- Тема ----------
+const THEME_KEY = "rozklad-theme";
+const getTheme = () => localStorage.getItem(THEME_KEY) ?? "auto";
+function applyTheme(t) {
+  const root = document.documentElement;
+  if (t === "auto") delete root.dataset.theme; else root.dataset.theme = t;
+  const dark = t === "dark" || (t === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
+  for (const m of document.querySelectorAll('meta[name="theme-color"]')) {
+    m.content = dark ? "#000000" : "#ffffff";
+    if (t !== "auto") m.removeAttribute("media");
+  }
+}
+function setTheme(t, x, y) {
+  localStorage.setItem(THEME_KEY, t);
+  const go = () => { applyTheme(t); render({ keepScroll: true }); };
+  if (!document.startViewTransition || reduceMotion.matches) return go();
+  const r = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
+  document.startViewTransition(go).ready.then(() => {
+    document.documentElement.animate(
+      { clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${r}px at ${x}px ${y}px)`] },
+      { duration: 520, easing: "cubic-bezier(0.22, 1, 0.36, 1)", pseudoElement: "::view-transition-new(root)" },
+    );
+  });
 }
 
 const SUBGROUP = { "": "уся група", "спец": "спец. підгрупа", "збірна": "збірна група" };
@@ -164,7 +192,7 @@ async function syncTimetable() {
   S.syncing = false;
   if (error) toast("Сайт деканату не відповів, показую збережене");
   else if (data.results.some((x) => x.status === "error")) toast("Частину розкладу не оновлено");
-  else toast("Розклад оновлено");
+  else toast("Розклад оновлено", true);
   await loadData();
 }
 
@@ -200,14 +228,13 @@ function switchTab(tab) {
 }
 
 function renderSkeleton() {
-  return `<p class="eyebrow">&nbsp;</p><h1>${S.tab === "week" ? "Тиждень" : "Сьогодні"}</h1>
-    <div class="sk sk-line" style="width:40%"></div>
-    <div class="sk sk-big"></div>
-    <div class="sk sk-line" style="width:55%;margin-top:22px"></div>
-    <div class="sk-group" style="margin-top:34px">${'<div class="sk sk-row"></div>'.repeat(4)}</div>`;
+  const title = { today: "Сьогодні", week: "Тиждень", map: "Карта", settings: "Налаштування" }[S.tab];
+  return `<p class="eyebrow">&nbsp;</p><h1>${title}</h1>
+    <div class="sk sk-hero"></div>
+    <div class="sk-group">${'<div class="sk sk-row"></div>'.repeat(3)}</div>`;
 }
 
-const LOGO = `<div class="logo"><svg viewBox="0 0 24 24"><circle class="ring" cx="12" cy="12" r="9"/><path class="hand2" d="M12 12V7"/><path class="hand" d="M12 12l3.5 2"/></svg></div>`;
+const LOGO = `<div class="logo"><svg viewBox="0 0 24 24"><circle class="ring" cx="12" cy="12" r="9"/><path class="hand2" d="M12 12V7"/><path class="hand" d="M12 12l3.5 2"/><circle class="pip" cx="12" cy="12" r="1.4"/></svg></div>`;
 
 function renderLogin() {
   const L = S.login;
@@ -221,7 +248,7 @@ function renderLogin() {
       <input class="field" id="password" type="password" name="password" autocomplete="${signup ? "new-password" : "current-password"}" minlength="8" placeholder="Пароль" required>
       <button class="btn" style="margin-top:6px" ${L.busy ? "disabled" : ""}>${L.busy ? `<span class="spinning">${icon("refresh")}</span>` : signup ? "Створити й увійти" : "Увійти"}</button>
     </form>
-    ${L.error ? `<p class="err">${esc(L.error)}</p>` : ""}
+    ${L.error ? `<p class="err">${icon("alert")}${esc(L.error)}</p>` : ""}
   </section>`;
 }
 
@@ -232,7 +259,7 @@ function statusLine(weekStart) {
   else if (lastOk) text = `Оновлено ${stamp(lastOk.fetched_at)}`;
   else if (last) text = `Перевірено ${stamp(last.fetched_at)}`;
   else text = "Ще не оновлювалось";
-  return `<p class="status"><span class="ok ${S.offline ? "off" : ""}"></span>${text}</p>`;
+  return `<p class="status"><i class="${S.offline ? "off" : ""}"></i>${text}</p>`;
 }
 
 const refreshBtn = () => `<button class="iconbtn ${S.syncing ? "spinning" : ""}" data-action="sync" aria-label="Оновити розклад">${icon("refresh")}</button>`;
@@ -246,8 +273,9 @@ function groupBy(list, key) {
 function transferNote(prev, next) {
   if (!prev.building || !next.building || prev.building === next.building) return "";
   const gap = minutes(next.start_time) - minutes(prev.end_time);
-  const bt = [prev.building, next.building].sort().join("") === "БТ" ? " · пішки ~15–20 хв" : "";
-  return `<div class="transfer">${icon("walk")}<span>Перехід ${esc(prev.building)} → ${esc(next.building)}: ${gap} хв${bt}</span></div>`;
+  const bt = [prev.building, next.building].sort().join("") === "БТ";
+  const tight = bt ? gap < 20 : gap < 10;
+  return `<div class="transfer ${tight ? "tight" : ""}">${icon("walk")}<span>Перехід ${esc(prev.building)} → ${esc(next.building)} · ${gap} хв${bt ? ", пішки ~15–20 хв" : ""}</span></div>`;
 }
 
 function renderLessonRow(l, showTime) {
@@ -257,14 +285,14 @@ function renderLessonRow(l, showTime) {
   return `<div class="row ${a.attend === false ? "off" : ""}">
     <div class="t">${showTime ? `${hm(l.start_time)}<small>${hm(l.end_time)}</small>` : ""}</div>
     <div>
-      <div class="s">${a.source === "new" ? '<span class="newdot"></span>' : ""}${subjectIcon(l.subject)}<span>${esc(l.subject)}</span></div>
+      <div class="s">${a.source === "new" ? '<span class="newdot" title="нове"></span>' : subjectIcon(l.subject)}<span>${esc(l.subject)}</span></div>
       <div class="m">${meta}</div>
       ${l.teacher ? `<div class="teacher">${esc(l.teacher)}</div>` : ""}
       ${a.source === "week" ? `<div class="tag">${icon("dot")}лише цього тижня</div>` : ""}
     </div>
     <button class="switch" role="switch" aria-checked="${a.attend === null ? "mixed" : a.attend}" aria-label="Ходжу" data-action="toggle" data-id="${esc(l.id)}"></button>
     ${a.source === "new" ? `<div class="ask"><span class="hint">${hint}</span>
-      <button class="pill primary" data-action="ask" data-id="${esc(l.id)}" data-v="1">${icon("check")}Ходжу</button>
+      <button class="pill solid" data-action="ask" data-id="${esc(l.id)}" data-v="1">${icon("check")}Ходжу</button>
       <button class="pill" data-action="ask" data-id="${esc(l.id)}" data-v="0">Не ходжу</button></div>` : ""}
   </div>`;
 }
@@ -285,7 +313,7 @@ function renderDay(date, ls, today) {
   html += group ? `<div class="group">${group}</div>` : "";
   const n = attended.length;
   return `<section class="day" id="d-${date}">
-    <h2>${cap(F.weekday.format(isoToDate(date)))}${date === today ? " <em>· сьогодні</em>" : ""}<span>${F.dayMonth.format(isoToDate(date))} · ${n ? `${n} ${plural(n, "пара", "пари", "пар")}` : "вільно"}</span></h2>
+    <h2><div>${cap(F.weekday.format(isoToDate(date)))}${date === today ? "<em>сьогодні</em>" : ""}</div><span>${F.dayMonth.format(isoToDate(date))} · ${n ? `${n} ${plural(n, "пара", "пари", "пар")}` : "вільно"}</span></h2>
     ${html}</section>`;
 }
 
@@ -297,15 +325,15 @@ function renderWeek() {
   const newCount = lessons.filter((l) => attendance(l).source === "new").length;
   const strip = [0, 1, 2, 3, 4, 5].map((i) => {
     const d = addDays(weekStart, i);
-    const has = (byDate.get(d) ?? []).some(attends);
+    const c = new Set((byDate.get(d) ?? []).filter(attends).map((l) => l.pair)).size;
     if (i === 5 && !byDate.has(d)) return "";
-    return `<a href="#d-${d}" data-action="jump" data-d="${d}" class="${d === today ? "today" : ""} ${has ? "has" : ""}">${F.short.format(isoToDate(d))}<b>${F.dayNum.format(isoToDate(d))}</b><i></i></a>`;
+    return `<a href="#d-${d}" data-action="jump" data-d="${d}" class="${d === today ? "today" : ""}" style="--c:${c}">${F.short.format(isoToDate(d))}<b>${F.dayNum.format(isoToDate(d))}</b><i></i></a>`;
   }).join("");
   const { lastOk } = weekStatus(weekStart);
   const empty = `<div class="empty">${icon("calendarOff")}<b>Розклад ще не опубліковано</b>
     <p>${lastOk ? `Останнє успішне оновлення ${stamp(lastOk.fetched_at)}` : "Сайт деканату поки нічого не віддає на цей тиждень."}</p></div>`;
-  return `<p class="eyebrow">${F.dayMonth.format(isoToDate(weekStart))} – ${F.dayMonth.format(isoToDate(addDays(weekStart, 4)))}${newCount ? ` · <span style="color:var(--accent)">${newCount} ${plural(newCount, "нове", "нових", "нових")}</span>` : ""}</p>
-    <h1>Тиждень</h1>
+  return `<p class="eyebrow">${F.dayMonth.format(isoToDate(weekStart))} – ${F.dayMonth.format(isoToDate(addDays(weekStart, 4)))}</p>
+    <h1>Тиждень${newCount ? `<span class="count-badge" title="нових занять">${newCount}</span>` : ""}</h1>
     <div class="toolbar">
       <div class="seg" style="--n:2;--k:${S.weekOffset}">
         <button data-action="week" data-v="0" aria-pressed="${S.weekOffset === 0}">Цей</button>
@@ -327,15 +355,19 @@ function nextLesson() {
   return { l: next, sameDay, index: sameDay.indexOf(next), live: next.date === today && minutes(next.start_time) <= now };
 }
 
-function whenText(l, live) {
+function dayWord(date) {
   const today = kyivToday();
-  if (live) return "Іде зараз";
-  if (l.date === today) {
-    const d = minutes(l.start_time) - kyivNowMinutes();
-    return d < 60 ? `Сьогодні, через ${d} хв` : `Сьогодні, через ${Math.floor(d / 60)} год ${d % 60 ? `${d % 60} хв` : ""}`;
-  }
-  if (l.date === addDays(today, 1)) return "Завтра";
-  return cap(F.full.format(isoToDate(l.date)));
+  if (date === today) return "Сьогодні";
+  if (date === addDays(today, 1)) return "Завтра";
+  return cap(F.full.format(isoToDate(date)));
+}
+function countdown(l, live) {
+  const now = kyivNowMinutes();
+  if (live) { const left = minutes(l.end_time) - now; return `До кінця ${left} хв`; }
+  if (l.date !== kyivToday()) return null;
+  const d = minutes(l.start_time) - now;
+  const h = Math.floor(d / 60);
+  return d < 60 ? `Через ${d} хв` : `Через ${h} год${d % 60 ? ` ${d % 60} хв` : ""}`;
 }
 
 function renderToday() {
@@ -343,30 +375,32 @@ function renderToday() {
   const n = nextLesson();
   const newCount = S.lessons.filter((l) => attendance(l).source === "new").length;
   const head = `<p class="eyebrow">${F.full.format(isoToDate(today))}</p><h1>Сьогодні</h1>`;
-  const nudge = newCount ? `<a class="tile" href="#week" style="margin-top:14px;text-decoration:none">
+  const nudge = newCount ? `<a class="tile solid" href="#week" style="margin-top:12px">
       <div class="badge">${icon("info")}</div>
-      <div><b>${newCount} ${plural(newCount, "нове заняття", "нові заняття", "нових занять")}</b><span>Познач, на які ходиш</span></div></a>` : "";
+      <div><b>${newCount} ${plural(newCount, "нове заняття", "нові заняття", "нових занять")}</b><span>Познач, на які ходиш</span></div>
+      <span class="go">${icon("chevron")}</span></a>` : "";
   if (!n) {
-    return `${head}<div class="empty">${icon("sun")}<b>Найближчих пар немає</b>
-      <p>${S.lessons.length ? "Відпочивай. Або вибери пари у «Тижні»." : "Розклад ще не опубліковано."}</p></div>${nudge}`;
+    return `${head}${nudge}<div class="empty">${icon("sun")}<b>Найближчих пар немає</b>
+      <p>${S.lessons.length ? "Відпочивай. Або вибери пари у «Тижні»." : "Розклад ще не опубліковано."}</p></div>`;
   }
   const { l, sameDay, index, live } = n;
   const meta = [l.type, l.room].filter(Boolean).map(esc).join(" · ");
   const rest = sameDay.slice(index + 1);
+  const cd = countdown(l, live);
   return `${head}
     <section class="hero">
-      <div class="label">${live ? '<span class="live"></span>Зараз' : "Наступна пара"}</div>
-      <div class="time">${hm(l.start_time)}<small>– ${hm(l.end_time)}</small></div>
-      <div class="when">${whenText(l, live)}</div>
+      <div class="top">${live ? '<span class="live"><i></i>Іде зараз</span>' : "<span>Наступна пара</span>"}<span class="when">${dayWord(l.date)}</span></div>
+      <div class="time">${dotMatrix(hm(l.start_time))}${dotMatrix(hm(l.end_time), "end")}</div>
+      ${cd ? `<div class="count">${cd}</div>` : ""}
       <div class="subj"><div class="badge">${subjectIcon(l.subject)}</div>
         <div><div class="name">${esc(l.subject)}</div><div class="meta">${meta}</div></div></div>
       <div class="track">${sameDay.map((_, k) => `<i class="${k === index ? "on" : k < index ? "done" : ""}"></i>`).join("")}</div>
     </section>
+    ${nudge}
     <h2>Коли виходити</h2>
-    <div class="tile"><div class="badge">${icon("bus")}</div><div><b>Скоро</b><span>Маршрут і живі автобуси з'являться після налаштування дому й зупинок</span></div></div>
-    ${rest.length ? `<h2>Далі</h2><div class="group simple">${rest.map((x) => `<div class="row">${subjectIcon(x.subject)}
-        <div><div class="s">${esc(x.subject)}</div><div class="m">${esc(x.room)}</div></div><div class="t num">${hm(x.start_time)}</div></div>`).join("")}</div>` : ""}
-    ${nudge}`;
+    <a class="tile" href="#map"><div class="badge">${icon("bus")}</div><div><b>Ще не налаштовано</b><span>Додай дім і зупинки — порахую, коли виходити</span></div><span class="go">${icon("chevron")}</span></a>
+    ${rest.length ? `<h2>Далі ${dayWord(l.date) === "Сьогодні" ? "сьогодні" : ""}</h2><div class="group simple">${rest.map((x) => `<div class="row">${subjectIcon(x.subject)}
+        <div><div class="s">${esc(x.subject)}</div><div class="m">${[x.type, x.room].filter(Boolean).map(esc).join(" · ")}</div></div><div class="t">${hm(x.start_time)}</div></div>`).join("")}</div>` : ""}`;
 }
 
 function renderMap() {
@@ -384,6 +418,11 @@ function renderSettings() {
         <div class="seg" style="--n:2;--k:${g - 1}">${[1, 2].map((v) => `<button data-action="subgroup" data-v="${v}" aria-pressed="${g === v}">${v}</button>`).join("")}</div></div>
     </div>
     <p class="note">Підгрупа лише підказує вибір для нових занять. Вже вибране не змінюється.</p>
+    <h2>Вигляд</h2>
+    <div class="group set">
+      <div class="row"><span>Тема</span>
+        <div class="seg wide" style="--n:3;--k:${["auto", "light", "dark"].indexOf(getTheme())}">${[["auto", "Авто"], ["light", "Світла"], ["dark", "Темна"]].map(([v, t]) => `<button data-action="theme" data-v="${v}" aria-pressed="${getTheme() === v}">${t}</button>`).join("")}</div></div>
+    </div>
     <h2>Обліковий запис</h2>
     <div class="group set">
       <div class="row"><span>Пошта</span><span class="muted">${esc(S.session?.user?.email)}</span></div>
@@ -399,11 +438,12 @@ function openSheet(l, attend) {
   const a = attendance(l);
   $("#sheet-root").innerHTML = `<div class="backdrop" data-action="sheet-close"></div>
     <div class="sheet" role="dialog" aria-modal="true">
+      <div class="sbadge">${subjectIcon(l.subject)}</div>
       <h3>${attend ? "Ходжу" : "Не ходжу"} на «${esc(l.subject)}»</h3>
       <p>${esc(l.type)} · ${hm(l.start_time)} · ${esc(subgroupLabel(l.subgroup))}</p>
       <button class="btn" data-action="sheet-pick" data-scope="rule">Щотижня</button>
-      <button class="btn soft" data-action="sheet-pick" data-scope="week">Тільки ${esc(F.full.format(isoToDate(l.date)))}</button>
-      ${a.source === "week" ? `<button class="btn soft" data-action="sheet-pick" data-scope="reset">Повернути щотижневе</button>` : ""}
+      <button class="btn ghost" data-action="sheet-pick" data-scope="week">Тільки ${esc(F.full.format(isoToDate(l.date)))}</button>
+      ${a.source === "week" ? `<button class="btn ghost" data-action="sheet-pick" data-scope="reset">Повернути щотижневе</button>` : ""}
     </div>`;
   openSheet.ctx = { l, attend };
 }
@@ -443,6 +483,8 @@ document.addEventListener("click", async (e) => {
     render({ keepScroll: true });
     const { error } = await sb.from("user_settings").upsert({ subgroup: S.settings.subgroup, updated_at: new Date().toISOString() });
     if (error) toast("Не вдалося зберегти");
+  } else if (act === "theme") {
+    setTheme(t.dataset.v, e.clientX || innerWidth / 2, e.clientY || innerHeight / 2);
   } else if (act === "logout") {
     await sb.auth.signOut();
     localStorage.removeItem(CACHE_KEY);
@@ -474,6 +516,8 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden && S.
 
 // ---------- Старт ----------
 async function start() {
+  applyTheme(getTheme());
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => applyTheme(getTheme()));
   const h = location.hash.slice(1);
   S.tab = ["today", "week", "map", "settings"].includes(h) ? h : "today";
   loadCache();

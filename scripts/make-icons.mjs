@@ -34,7 +34,7 @@ function segDist(px, py, ax, ay, bx, by) {
 function icon(scale) {
   return (x, y, s) => {
     const u = x / s, v = y / s;
-    let col = mix([28, 28, 30], [8, 8, 9], clamp((u + v) / 2));
+    let col = [0, 0, 0];
     const cx = 0.5, cy = 0.5, R = 0.29 * scale, w = 0.045 * scale;
     const d = Math.hypot(u - cx, v - cy);
     const ring = Math.abs(d - R) - w / 2;
@@ -43,6 +43,8 @@ function icon(scale) {
     const dist = Math.min(ring, hand1, hand2);
     const a = clamp(0.5 - dist * s);
     col = mix(col, [255, 255, 255], a);
+    const pip = clamp(0.5 - (d - 0.034 * scale) * s);
+    col = mix(col, [255, 59, 47], pip);
     return [...col.map(Math.round), 255];
   };
 }
