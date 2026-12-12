@@ -450,7 +450,8 @@
   },
 
   "functions": {
-    "timetable-sync": { "verify_jwt": false }
+    "timetable-sync": { "verify_jwt": false },
+    "transit": { "verify_jwt": false }
   },
 
   "edge_runtime": {

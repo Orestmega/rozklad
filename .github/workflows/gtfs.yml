@@ -1,0 +1,23 @@
+name: GTFS import
+on:
+  schedule:
+    - cron: "40 1 * * *"   # щодня о 03:40/04:40 за Києвом (фід оновлюється близько опівночі)
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: gtfs
+  cancel-in-progress: false
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: node scripts/gtfs-import.mjs
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}

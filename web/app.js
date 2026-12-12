@@ -3,6 +3,7 @@ import { CONFIG } from "./config.js";
 import { kyivToday, mondayOf, addDays } from "./lib/timetable.js";
 import { icon, subjectIcon } from "./lib/icons.js";
 import { dotMatrix } from "./lib/dotmatrix.js";
+import { MapView, ROUTE_COLORS } from "./map.js";
 
 const sb = createClient(CONFIG.supabaseUrl, CONFIG.supabaseKey, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false },
@@ -151,7 +152,7 @@ function loadCache() {
   try {
     const c = JSON.parse(localStorage.getItem(CACHE_KEY));
     if (!c) return;
-    Object.assign(S, { lessons: c.lessons, rules: new Map(c.rules), overrides: new Map(c.overrides), settings: c.settings, fetches: c.fetches, loadedAt: c.loadedAt, loaded: true });
+    Object.assign(S, { lessons: c.lessons.filter((x) => x.type !== "ПрС"), rules: new Map(c.rules), overrides: new Map(c.overrides), settings: c.settings, fetches: c.fetches, loadedAt: c.loadedAt, loaded: true });
   } catch { /* битий кеш ігноруємо */ }
 }
 
@@ -167,7 +168,7 @@ async function loadData() {
     ]);
     const err = [l, r, o, s, f].find((x) => x.error)?.error;
     if (err) throw err;
-    S.lessons = l.data;
+    S.lessons = l.data.filter((x) => x.type !== "ПрС");
     S.rules = new Map(r.data.map((x) => [x.rule_key, x.attend]));
     S.overrides = new Map(o.data.map((x) => [x.lesson_id, x.attend]));
     if (s.data) S.settings = s.data;
@@ -182,6 +183,7 @@ async function loadData() {
   }
   const first = !S.loaded;
   S.loaded = true;
+  if (!T.cfgLoaded && !S.offline) loadTransitConfig().then(() => S.tab === "today" && render({ keepScroll: true })).catch(() => {});
   render({ keepScroll: !first, animate: first });
 }
 
@@ -203,7 +205,7 @@ function weekStatus(weekStart) {
 }
 
 // ---------- Рендер ----------
-function render({ keepScroll = false, animate = false } = {}) {
+function render({ keepScroll = false, animate = false, force = false } = {}) {
   const view = $("#view");
   const y = scrollY;
   const tabbar = $("#tabbar");
@@ -215,8 +217,11 @@ function render({ keepScroll = false, animate = false } = {}) {
     const tabs = [...tabbar.querySelectorAll("a")];
     tabs.forEach((a) => (a.dataset.tab === S.tab ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")));
     placeIndicator();
+    if (S.tab !== "map" && T.view) unmountMap();
+    if (S.tab === "map" && T.view && !force) { updateMapPanel(); return; }
     const page = S.loaded ? { today: renderToday, week: renderWeek, map: renderMap, settings: renderSettings }[S.tab] : renderSkeleton;
     view.innerHTML = page();
+    if (S.tab === "map" && S.loaded) mountMap();
   }
   if (animate) { view.classList.remove("enter"); void view.offsetWidth; view.classList.add("enter"); }
   else if (keepScroll) view.classList.remove("enter");
@@ -239,7 +244,7 @@ addEventListener("resize", () => { $("#tabbar .ind").classList.remove("ready"); 
 function switchTab(tab) {
   if (tab === S.tab) return;
   S.tab = tab;
-  render({ animate: true });
+  render({ animate: true, force: true });
   scrollTo(0, 0);
 }
 
@@ -294,71 +299,84 @@ function transferNote(prev, next) {
   return `<div class="transfer ${tight ? "tight" : ""}">${icon("walk")}<span>Перехід ${esc(prev.building)} → ${esc(next.building)} · ${gap} хв${bt ? ", пішки ~15–20 хв" : ""}</span></div>`;
 }
 
+// ---------- Тиждень: постійний розклад ----------
+// Заняття поточного й наступного тижня, зведені за ключем (день, пара, предмет, тип, підгрупа).
+// Вибір «ходжу» — одне правило назавжди; змінити можна будь-коли тим самим перемикачем.
+const DOW = ["", "понеділок", "вівторок", "середа", "четвер", "пʼятниця", "субота", "неділя"];
+const DOW_SHORT = ["", "пн", "вт", "ср", "чт", "пт", "сб", "нд"];
+const todayDow = () => ((isoToDate(kyivToday()).getUTCDay() + 6) % 7) + 1;
+
+function ruleState(l) {
+  if (S.rules.has(l.rule_key)) return { attend: S.rules.get(l.rule_key), isNew: false };
+  return { attend: null, isNew: true, suggest: suggestFor(l) };
+}
+const ruleAttends = (l) => ruleState(l).attend === true;
+
+function weekTemplate() {
+  const today = kyivToday();
+  const byKey = new Map();
+  for (const l of [...S.lessons].sort((x, y) => x.date.localeCompare(y.date))) {
+    const prev = byKey.get(l.rule_key);
+    if (!prev || (prev.date < today && l.date >= today)) byKey.set(l.rule_key, l);
+  }
+  return [...byKey.values()];
+}
+
 function renderLessonRow(l, showTime) {
-  const a = attendance(l);
+  const a = ruleState(l);
   const meta = [l.type, l.room, subgroupLabel(l.subgroup)].filter(Boolean).map(esc).join(" · ");
   const hint = a.suggest === true ? "Схоже, це твоє заняття" : a.suggest === false ? "Схоже, це інша підгрупа" : "Ходиш на це заняття?";
   return `<div class="row ${a.attend === false ? "off" : ""}">
     <div class="t">${showTime ? `${hm(l.start_time)}<small>${hm(l.end_time)}</small>` : ""}</div>
     <div>
-      <div class="s">${a.source === "new" ? '<span class="newdot" title="нове"></span>' : subjectIcon(l.subject)}<span>${esc(l.subject)}</span></div>
+      <div class="s">${a.isNew ? '<span class="newdot" title="нове"></span>' : subjectIcon(l.subject)}<span>${esc(l.subject)}</span></div>
       <div class="m">${meta}</div>
       ${l.teacher ? `<div class="teacher">${esc(l.teacher)}</div>` : ""}
-      ${a.source === "week" ? `<div class="tag">${icon("dot")}лише цього тижня</div>` : ""}
     </div>
     <button class="switch" role="switch" aria-checked="${a.attend === null ? "mixed" : a.attend}" aria-label="Ходжу" data-action="toggle" data-id="${esc(l.id)}"></button>
-    ${a.source === "new" ? `<div class="ask"><span class="hint">${hint}</span>
+    ${a.isNew ? `<div class="ask"><span class="hint">${hint}</span>
       <button class="pill solid" data-action="ask" data-id="${esc(l.id)}" data-v="1">${icon("check")}Ходжу</button>
       <button class="pill" data-action="ask" data-id="${esc(l.id)}" data-v="0">Не ходжу</button></div>` : ""}
   </div>`;
 }
 
-function renderDay(date, ls, today) {
-  const attended = ls.filter(attends).sort((a, b) => a.pair - b.pair);
-  const slots = [...groupBy(ls, "pair")].sort((a, b) => a[0] - b[0]);
-  let html = "";
-  let group = "";
-  let prev = null;
+function renderDay(dow, ls) {
+  const attended = ls.filter(ruleAttends);
+  const slots = [...groupBy(ls, "pair")].sort((x, y) => x[0] - y[0]);
+  let html = "", group = "", prev = null;
   for (const [, items] of slots) {
-    const mine = items.find(attends);
+    const mine = items.find(ruleAttends);
     const note = mine && prev ? transferNote(prev, mine) : "";
     if (note) { html += `<div class="group">${group}</div>${note}`; group = ""; }
     group += items.map((l, k) => renderLessonRow(l, k === 0)).join("");
     if (mine) prev = mine;
   }
   html += group ? `<div class="group">${group}</div>` : "";
-  const n = attended.length;
-  return `<section class="day" id="d-${date}">
-    <h2><div>${cap(F.weekday.format(isoToDate(date)))}${date === today ? "<em>сьогодні</em>" : ""}</div><span>${F.dayMonth.format(isoToDate(date))} · ${n ? `${n} ${plural(n, "пара", "пари", "пар")}` : "вільно"}</span></h2>
+  const n = new Set(attended.map((l) => l.pair)).size;
+  return `<section class="day" id="d-${dow}">
+    <h2><div>${cap(DOW[dow])}${dow === todayDow() ? "<em>сьогодні</em>" : ""}</div><span>${n ? `${n} ${plural(n, "пара", "пари", "пар")}` : "вільно"}</span></h2>
     ${html}</section>`;
 }
 
 function renderWeek() {
-  const today = kyivToday();
-  const weekStart = addDays(mondayOf(today), 7 * S.weekOffset);
-  const lessons = S.lessons.filter((l) => l.date >= weekStart && l.date <= addDays(weekStart, 6));
-  const byDate = groupBy(lessons, "date");
-  const newCount = lessons.filter((l) => attendance(l).source === "new").length;
-  const strip = [0, 1, 2, 3, 4, 5].map((i) => {
-    const d = addDays(weekStart, i);
-    const c = new Set((byDate.get(d) ?? []).filter(attends).map((l) => l.pair)).size;
-    if (i === 5 && !byDate.has(d)) return "";
-    return `<a href="#d-${d}" data-action="jump" data-d="${d}" class="${d === today ? "today" : ""}" style="--c:${c}">${F.short.format(isoToDate(d))}<b>${F.dayNum.format(isoToDate(d))}</b><i></i></a>`;
+  const lessons = weekTemplate();
+  const byDow = groupBy(lessons, "dow");
+  const newCount = lessons.filter((l) => ruleState(l).isNew).length;
+  const dows = [1, 2, 3, 4, 5, 6].filter((d) => d <= 5 || byDow.has(d));
+  const strip = dows.map((d) => {
+    const c = new Set((byDow.get(d) ?? []).filter(ruleAttends).map((l) => l.pair)).size;
+    return `<a href="#d-${d}" data-action="jump" data-d="${d}" class="${d === todayDow() ? "today" : ""}" style="--c:${c}"><b>${DOW_SHORT[d]}</b><i></i></a>`;
   }).join("");
-  const { lastOk } = weekStatus(weekStart);
   const empty = `<div class="empty">${icon("calendarOff")}<b>Розклад ще не опубліковано</b>
-    <p>${lastOk ? `Останнє успішне оновлення ${stamp(lastOk.fetched_at)}` : "Сайт деканату поки нічого не віддає на цей тиждень."}</p></div>`;
-  return `<p class="eyebrow">${F.dayMonth.format(isoToDate(weekStart))} – ${F.dayMonth.format(isoToDate(addDays(weekStart, 4)))}</p>
-    <h1>Тиждень${newCount ? `<span class="count-badge" title="нових занять">${newCount}</span>` : ""}</h1>
+    <p>Сайт деканату поки нічого не віддає.</p></div>`;
+  return `<p class="eyebrow">Постійний розклад · ФЕС-31с</p>
+    <h1>Тиждень${newCount ? `<span class="count-badge" title="не вибрано">${newCount}</span>` : ""}</h1>
     <div class="toolbar">
-      <div class="seg" style="--n:2;--k:${S.weekOffset}">
-        <button data-action="week" data-v="0" aria-pressed="${S.weekOffset === 0}">Цей</button>
-        <button data-action="week" data-v="1" aria-pressed="${S.weekOffset === 1}">Наступний</button>
-      </div>
+      <p class="note" style="margin:0;flex:1">${newCount ? "Познач один раз, на які пари ходиш. Змінити можна будь-коли." : "Вибір діє щотижня. Змінити можна будь-коли."}</p>
       ${refreshBtn()}
     </div>
-    ${statusLine(weekStart)}
-    ${lessons.length ? `<nav class="days">${strip}</nav>${[...byDate].map(([d, ls]) => renderDay(d, ls, today)).join("")}` : empty}`;
+    ${statusLine(mondayOf(kyivToday()))}
+    ${lessons.length ? `<nav class="days">${strip}</nav>${[...byDow].sort((x, y) => x[0] - y[0]).map(([d, ls]) => renderDay(d, ls)).join("")}` : empty}`;
 }
 
 function nextLesson() {
@@ -389,7 +407,7 @@ function countdown(l, live) {
 function renderToday() {
   const today = kyivToday();
   const n = nextLesson();
-  const newCount = S.lessons.filter((l) => attendance(l).source === "new").length;
+  const newCount = weekTemplate().filter((l) => ruleState(l).isNew).length;
   const head = `<p class="eyebrow">${F.full.format(isoToDate(today))}</p><h1>Сьогодні</h1>`;
   const nudge = newCount ? `<a class="tile solid" href="#week" style="margin-top:12px">
       <div class="badge">${icon("info")}</div>
@@ -414,14 +432,254 @@ function renderToday() {
     </section>
     ${nudge}
     <h2>Коли виходити</h2>
-    <a class="tile" href="#map"><div class="badge">${icon("bus")}</div><div><b>Ще не налаштовано</b><span>Додай дім і зупинки — порахую, коли виходити</span></div><span class="go">${icon("chevron")}</span></a>
+    ${commuteTile(l)}
     ${rest.length ? `<h2>Далі ${dayWord(l.date) === "Сьогодні" ? "сьогодні" : ""}</h2><div class="group simple">${rest.map((x) => `<div class="row">${subjectIcon(x.subject)}
         <div><div class="s">${esc(x.subject)}</div><div class="m">${[x.type, x.room].filter(Boolean).map(esc).join(" · ")}</div></div><div class="t">${hm(x.start_time)}</div></div>`).join("")}</div>` : ""}`;
 }
 
+// ---------- Карта й дорога ----------
+const T = { places: [], options: [], routes: [], shapes: [], stops: new Map(), transit: null, allStops: null, view: null, timer: null, pick: null, edit: null, cfgLoaded: false };
+
+const routeShort = (id) => T.routes.find((r) => r.route_id === id)?.short_name?.replace(/^[А-ЯA-Z]+/, "") ?? id;
+function routeColor(id) {
+  const ids = [...new Set(T.options.flatMap((o) => o.route_ids))].sort();
+  const i = ids.indexOf(id);
+  return ROUTE_COLORS[(i < 0 ? ids.length : i) % ROUTE_COLORS.length];
+}
+const placeOf = (code) => T.places.find((p) => p.code === code);
+const stopName = (id) => T.stops.get(id)?.name ?? id;
+
+async function loadTransitConfig() {
+  const [p, o, r] = await Promise.all([
+    sb.from("places").select("*").order("code"),
+    sb.from("commute_options").select("*").order("building").order("priority"),
+    T.routes.length ? { data: T.routes } : sb.from("gtfs_routes").select("route_id,short_name,long_name"),
+  ]);
+  T.places = p.data ?? [];
+  T.options = o.data ?? [];
+  T.routes = (r.data ?? []).sort((x, y) => x.short_name.localeCompare(y.short_name, "uk", { numeric: true }));
+  const routeIds = [...new Set(T.options.flatMap((x) => x.route_ids))];
+  const stopIds = [...new Set(T.options.flatMap((x) => [x.board_stop_id, x.alight_stop_id]))];
+  const [s, st] = await Promise.all([
+    sb.from("gtfs_shapes").select("shape_id,route_id,coords").in("route_id", routeIds.length ? routeIds : ["-"]),
+    sb.from("gtfs_stops").select("stop_id,name,lat,lon").in("stop_id", stopIds.length ? stopIds : ["-"]),
+  ]);
+  T.shapes = s.data ?? [];
+  for (const x of st.data ?? []) T.stops.set(x.stop_id, x);
+  T.cfgLoaded = true;
+}
+
+async function loadAllStops() {
+  if (T.allStops) return T.allStops;
+  const all = [];
+  for (let from = 0; ; from += 1000) {
+    const { data } = await sb.from("gtfs_stops").select("stop_id,name,lat,lon").order("stop_id").range(from, from + 999);
+    all.push(...(data ?? []));
+    if (!data || data.length < 1000) break;
+  }
+  return (T.allStops = all);
+}
+
+async function loadTransit() {
+  const { data, error } = await sb.functions.invoke("transit", { method: "GET" });
+  if (!error && data && !data.error) T.transit = data;
+}
+
+function drawMapLayers() {
+  const v = T.view;
+  if (!v?.map) return;
+  v.setPlaces(T.places);
+  const stops = T.options.flatMap((o) => [{ ...T.stops.get(o.board_stop_id), role: "board" }, { ...T.stops.get(o.alight_stop_id), role: "alight" }]).filter((s) => s.lat);
+  v.setStops(stops);
+  v.setShapes(T.shapes, routeColor);
+  if (T.transit) v.setBuses(T.transit.vehicles, routeColor);
+}
+
+async function mountMap() {
+  const el = $("#mapbox");
+  if (!el || T.view) return;
+  const view = new MapView(el, { onPick: onMapPick });
+  T.view = view;
+  try {
+    await view.mount();
+  } catch (e) {
+    T.view = null;
+    el.innerHTML = `<div class="empty">${icon("alert")}<b>Карта не завантажилась</b><p>Перевір інтернет.</p></div>`;
+    return;
+  }
+  if (T.view !== view) { view.destroy(); return; }
+  if (!T.cfgLoaded) await loadTransitConfig();
+  if (T.view !== view) return;
+  drawMapLayers();
+  view.fit([...T.places, ...T.stops.values()]);
+  view.locate();
+  updateMapPanel();
+  const tick = async () => {
+    if (document.hidden || T.view !== view) return;
+    await loadTransit();
+    if (T.view !== view) return;
+    if (T.transit) view.setBuses(T.transit.vehicles, routeColor);
+    updateMapPanel();
+  };
+  tick();
+  T.timer = setInterval(tick, 15000);
+}
+
+function unmountMap() {
+  clearInterval(T.timer);
+  T.view?.destroy();
+  T.view = null;
+  T.pick = null;
+}
+
+function updateMapPanel() {
+  const p = $("#map-panel");
+  if (p) p.innerHTML = renderMapPanel();
+  const bar = $("#pickbar");
+  if (bar) {
+    bar.hidden = !T.pick;
+    if (T.pick) bar.querySelector("span").textContent = T.pick.label;
+  }
+}
+
+function minsUntil(ms) { return Math.round((ms - Date.now()) / 60000); }
+const clock = (ms) => new Intl.DateTimeFormat("uk-UA", { timeZone: "Europe/Kyiv", hour: "2-digit", minute: "2-digit" }).format(new Date(ms));
+
+function renderDepartures(o) {
+  const t = T.transit?.options.find((x) => x.id === o.id);
+  if (!T.transit) return `<div class="deps">${'<div class="sk" style="height:46px;margin:6px 0"></div>'.repeat(2)}</div>`;
+  const deps = (t?.departures ?? []).filter((d) => d.dep >= Date.now() - 30000).slice(0, 4);
+  if (!deps.length) return `<p class="note" style="margin:10px 2px 2px">Найближчим часом рейсів немає.</p>`;
+  return `<div class="deps">${deps.map((d) => {
+    const m = minsUntil(d.dep);
+    return `<div class="dep">
+      <span class="rchip" style="--c:${routeColor(d.routeId)}">${esc(routeShort(d.routeId))}</span>
+      <div><b>${m <= 0 ? "зараз" : `через ${m} хв`}</b><span>${clock(d.dep)}${d.arr ? ` → ${clock(d.arr)}` : ""}</span></div>
+      <em class="${d.source === "gps" ? "gps" : ""}">${d.source === "gps" ? "GPS" : "розклад"}</em>
+    </div>`;
+  }).join("")}</div>`;
+}
+
+function renderMapPanel() {
+  const g = T.transit?.gps;
+  const gpsLine = !T.transit ? "Завантажую автобуси…" : g?.ok ? `Живі дані · ${g.age} с тому` : "Без GPS — час за розкладом";
+  const byBld = groupBy(T.options, "building");
+  const buildings = T.places.filter((p) => p.code !== "home");
+  const home = placeOf("home");
+  return `<p class="status"><i class="${g?.ok ? "" : "off"}"></i>${gpsLine}</p>
+    <h2>Найближчі автобуси</h2>
+    ${T.options.length ? [...byBld].map(([b, opts]) => opts.map((o) => `<section class="route-card">
+      <header>
+        <span class="bld">${esc(b)}</span>
+        <div><b>${esc(stopName(o.board_stop_id))}</b><span>${icon("arrow")}${esc(stopName(o.alight_stop_id))}</span></div>
+        <button class="iconbtn" data-action="opt-edit" data-id="${o.id}" aria-label="Змінити">${icon("edit")}</button>
+      </header>
+      <p class="route-meta">${o.route_ids.map((r) => `<span class="rchip" style="--c:${routeColor(r)}">${esc(routeShort(r))}</span>`).join("")}<span>пішки ${o.walk_to_min} + ${o.walk_from_min} хв</span></p>
+      ${renderDepartures(o)}
+    </section>`).join("")).join("") : `<div class="empty">${icon("bus")}<b>Ще немає маршрутів</b><p>Додай, як ти їздиш до корпусу.</p></div>`}
+    <button class="btn ghost" data-action="opt-new" style="margin-top:12px">${icon("plus")}Додати варіант дороги</button>
+    <h2>Місця</h2>
+    <div class="group set">
+      <div class="row"><span>${icon("home")} Дім<small>${esc(home?.address ?? (home?.lat ? "позначено на карті" : "не задано"))}</small></span><button class="link" data-action="pick-place" data-code="home">Перемістити</button></div>
+      ${buildings.map((p) => `<div class="row"><span><b class="bld sm">${esc(p.code)}</b> ${esc(p.name)}<small class="${p.lat == null ? "warn" : ""}">${p.lat == null ? "адресу не задано — дорогу не порахую" : esc(p.address ?? "позначено на карті")}</small></span><button class="link" data-action="pick-place" data-code="${esc(p.code)}">${p.lat == null ? "Задати" : "Змінити"}</button></div>`).join("")}
+    </div>
+    <p class="note">Транспорт: ${esc(T.transit?.attribution ?? "відкриті дані Львівської міської ради, CC BY 4.0")}. Карта © OpenStreetMap. Твоя позиція використовується лише поки карта відкрита.</p>`;
+}
+
+function commuteTile(l) {
+  const opts = T.options.filter((o) => o.building === l.building);
+  const place = placeOf(l.building);
+  let title, sub;
+  if (!T.cfgLoaded) { title = "Маршрут"; sub = "Завантажую…"; }
+  else if (!l.building) { title = "Корпус невідомий"; sub = "В аудиторії не вказано корпус"; }
+  else if (place && place.lat == null) { title = `Корпус ${l.building}: адресу не задано`; sub = "Познач його на карті, щоб рахувати дорогу"; }
+  else if (!opts.length) { title = `До корпусу ${l.building} маршруту немає`; sub = "Додай варіант дороги на карті"; }
+  else {
+    const o = opts[0];
+    title = `${stopName(o.board_stop_id)} → ${stopName(o.alight_stop_id)}`;
+    sub = `${o.route_ids.map(routeShort).join(", ")} · пішки ${o.walk_to_min} + ${o.walk_from_min} хв · час виходу порахую на наступному етапі`;
+  }
+  return `<a class="tile" href="#map"><div class="badge">${icon("bus")}</div><div><b>${esc(title)}</b><span>${esc(sub)}</span></div><span class="go">${icon("chevron")}</span></a>`;
+}
+
 function renderMap() {
   return `<p class="eyebrow">Дім, зупинки, автобуси</p><h1>Карта</h1>
-    <div class="empty">${icon("map")}<b>Скоро</b><p>Тут будуть твій дім, зупинки біля корпусів і живі автобуси.</p></div>`;
+    <div class="mapwrap">
+      <div id="mapbox" class="map"></div>
+      <button class="iconbtn map-me" data-action="map-me" aria-label="Де я">${icon("target")}</button>
+      <div id="pickbar" class="pickbar" hidden><span></span><button class="pill" data-action="pick-cancel">Скасувати</button></div>
+    </div>
+    <div id="map-panel">${renderMapPanel()}</div>`;
+}
+
+// --- редагування варіанта дороги
+function openOptionSheet() {
+  const e = T.edit;
+  const letters = T.places.filter((p) => p.code !== "home").map((p) => p.code);
+  $("#sheet-root").innerHTML = `<div class="backdrop" data-action="opt-close"></div>
+    <div class="sheet tall" role="dialog" aria-modal="true">
+      <div class="grab"></div>
+      <h3>${e.id ? "Дорога до корпусу " + esc(e.building) : "Новий варіант дороги"}</h3>
+      <p>Зупинки вибираєш прямо на карті.</p>
+      <div class="group set">
+        <div class="row"><span>Корпус</span><div class="seg" style="--n:${letters.length};--k:${Math.max(0, letters.indexOf(e.building))};width:${letters.length * 44}px">${letters.map((c) => `<button data-action="opt-bld" data-v="${esc(c)}" aria-pressed="${e.building === c}">${esc(c)}</button>`).join("")}</div></div>
+        <div class="row"><span>Сідаю<small>${esc(e.board_stop_id ? stopName(e.board_stop_id) : "не вибрано")}</small></span><button class="link" data-action="opt-pick" data-v="board">Вибрати</button></div>
+        <div class="row"><span>Виходжу<small>${esc(e.alight_stop_id ? stopName(e.alight_stop_id) : "не вибрано")}</small></span><button class="link" data-action="opt-pick" data-v="alight">Вибрати</button></div>
+        <div class="row"><span>Пішки до зупинки</span>${stepper("walk_to_min", e.walk_to_min)}</div>
+        <div class="row"><span>Від зупинки до аудиторії</span>${stepper("walk_from_min", e.walk_from_min)}</div>
+      </div>
+      <div class="chips">${e.route_ids.map((r) => `<button class="rchip big" style="--c:${routeColor(r)}" data-action="opt-route-del" data-v="${esc(r)}">${esc(routeShort(r))} ${icon("minus")}</button>`).join("")}
+        <select class="pill" id="route-add" data-action="opt-route-add"><option value="">+ маршрут</option>${T.routes.filter((r) => !e.route_ids.includes(r.route_id)).map((r) => `<option value="${esc(r.route_id)}">${esc(r.short_name)} · ${esc(r.long_name ?? "")}</option>`).join("")}</select>
+      </div>
+      <p class="note" style="margin:0 2px 16px">Розклад для щойно доданого маршруту підтягнеться під час нічного оновлення; живі автобуси видно одразу.</p>
+      <button class="btn" data-action="opt-save" ${e.board_stop_id && e.alight_stop_id && e.route_ids.length && e.building ? "" : "disabled"}>Зберегти</button>
+      ${e.id ? '<button class="btn ghost" data-action="opt-delete">Видалити варіант</button>' : ""}
+    </div>`;
+}
+const stepper = (field, v) => `<div class="stepper"><button data-action="step" data-f="${field}" data-d="-1" aria-label="менше">${icon("minus")}</button><b>${v}</b><button data-action="step" data-f="${field}" data-d="1" aria-label="більше">${icon("plus")}</button></div>`;
+
+function startPick(kind, extra = {}) {
+  const labels = { board: "Торкнись зупинки, де сідаєш (наблизь карту)", alight: "Торкнись зупинки, де виходиш (наблизь карту)", place: "Торкнись місця на карті" };
+  T.pick = { kind, label: labels[kind], ...extra };
+  closeSheet();
+  document.querySelector(".mapwrap")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  if (kind === "place") T.view?.startPick("point");
+  else loadAllStops().then((all) => T.view?.startPick("stop", all));
+  updateMapPanel();
+}
+
+async function onMapPick(x) {
+  const p = T.pick;
+  if (!p) return;
+  T.view.stopPick();
+  T.pick = null;
+  if (p.kind === "place") {
+    const prev = placeOf(p.code);
+    const row = { code: p.code, name: prev?.name ?? (p.code === "home" ? "Дім" : "Корпус " + p.code), address: null, lat: x.lat, lon: x.lon };
+    const { error } = await sb.from("places").upsert(row);
+    if (error) toast("Не вдалося зберегти");
+    else { toast(p.code === "home" ? "Дім перенесено" : `Корпус ${p.code} позначено`, true); await loadTransitConfig(); drawMapLayers(); }
+    updateMapPanel();
+    return;
+  }
+  T.stops.set(x.stop_id, x);
+  T.edit[p.kind === "board" ? "board_stop_id" : "alight_stop_id"] = x.stop_id;
+  updateMapPanel();
+  openOptionSheet();
+}
+
+async function saveOption() {
+  const e = T.edit;
+  const row = { building: e.building, board_stop_id: e.board_stop_id, alight_stop_id: e.alight_stop_id, route_ids: e.route_ids, walk_to_min: e.walk_to_min, walk_from_min: e.walk_from_min };
+  const { error } = e.id ? await sb.from("commute_options").update(row).eq("id", e.id) : await sb.from("commute_options").insert(row);
+  if (error) return toast("Не вдалося зберегти");
+  closeSheet();
+  toast("Збережено", true);
+  T.edit = null;
+  await loadTransitConfig();
+  drawMapLayers();
+  loadTransit().then(updateMapPanel);
+  updateMapPanel();
 }
 
 function renderSettings() {
@@ -481,15 +739,32 @@ document.addEventListener("click", async (e) => {
   const act = t.dataset.action;
   if (act === "toggle") {
     const l = byId(t.dataset.id);
-    const a = attendance(l);
-    openSheet(l, a.attend === null ? (a.suggest ?? true) : !a.attend);
-  } else if (act === "ask") openSheet(byId(t.dataset.id), t.dataset.v === "1");
+    const a = ruleState(l);
+    await setAttendance(l, a.attend === null ? (a.suggest ?? true) : !a.attend, "rule");
+  } else if (act === "ask") await setAttendance(byId(t.dataset.id), t.dataset.v === "1", "rule");
   else if (act === "sheet-pick") {
     const { l, attend } = openSheet.ctx;
     closeSheet();
     await setAttendance(l, attend, t.dataset.scope);
   } else if (act === "sheet-close") closeSheet();
-  else if (act === "week") { S.weekOffset = Number(t.dataset.v); render({ animate: true }); }
+  else if (act === "map-me") T.view?.centerOnMe();
+  else if (act === "opt-edit") { T.edit = structuredClone(T.options.find((o) => o.id === Number(t.dataset.id))); openOptionSheet(); }
+  else if (act === "opt-new") { T.edit = { building: T.places.find((p) => p.code !== "home")?.code ?? "Б", board_stop_id: null, alight_stop_id: null, route_ids: [], walk_to_min: 5, walk_from_min: 5 }; openOptionSheet(); }
+  else if (act === "opt-close") { T.edit = null; closeSheet(); }
+  else if (act === "opt-bld") { T.edit.building = t.dataset.v; openOptionSheet(); }
+  else if (act === "opt-pick") startPick(t.dataset.v);
+  else if (act === "opt-route-del") { T.edit.route_ids = T.edit.route_ids.filter((r) => r !== t.dataset.v); openOptionSheet(); }
+  else if (act === "step") { const f = t.dataset.f; T.edit[f] = Math.max(0, Math.min(60, T.edit[f] + Number(t.dataset.d))); openOptionSheet(); }
+  else if (act === "opt-save") saveOption();
+  else if (act === "opt-delete") {
+    await sb.from("commute_options").delete().eq("id", T.edit.id);
+    T.edit = null; closeSheet(); toast("Варіант видалено", true);
+    await loadTransitConfig(); drawMapLayers(); updateMapPanel();
+  } else if (act === "pick-place") startPick("place", { code: t.dataset.code, label: t.dataset.code === "home" ? "Торкнись місця, де твій дім" : `Торкнись місця корпусу ${t.dataset.code}` });
+  else if (act === "pick-cancel") {
+    T.pick = null; T.view?.stopPick(); updateMapPanel();
+    if (T.edit) openOptionSheet();
+  }
   else if (act === "jump") {
     e.preventDefault();
     document.getElementById(`d-${t.dataset.d}`)?.scrollIntoView({ behavior: reduceMotion.matches ? "auto" : "smooth" });
@@ -523,6 +798,13 @@ document.addEventListener("submit", async (e) => {
     else L.error = "Неправильна пошта або пароль.";
   }
   render();
+});
+
+document.addEventListener("change", (e) => {
+  if (e.target.id === "route-add" && e.target.value && T.edit) {
+    T.edit.route_ids = [...T.edit.route_ids, e.target.value];
+    openOptionSheet();
+  }
 });
 
 addEventListener("hashchange", () => {

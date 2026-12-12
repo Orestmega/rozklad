@@ -1,6 +1,6 @@
 // Оболонка застосунку офлайн. Спершу мережа (щоб оновлення приходили одразу), без мережі — кеш.
 const CACHE = "rozklad-shell-v4";
-const SHELL = ["./", "index.html", "styles.css", "app.js", "config.js", "lib/timetable.js", "lib/icons.js", "lib/dotmatrix.js",
+const SHELL = ["./", "index.html", "styles.css", "app.js", "config.js", "lib/timetable.js", "lib/icons.js", "lib/dotmatrix.js", "map.js",
   "manifest.webmanifest", "icons/icon-192.png", "icons/apple-touch-icon.png"];
 
 self.addEventListener("install", (e) => {
@@ -14,8 +14,8 @@ self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== "GET") return;
   const sameOrigin = url.origin === location.origin;
-  const isLib = url.hostname === "esm.sh";
-  if (!sameOrigin && !isLib) return; // Supabase API — завжди мережа
+  const isLib = url.hostname === "esm.sh" || (url.hostname === "unpkg.com" && url.pathname.startsWith("/leaflet@"));
+  if (!sameOrigin && !isLib) return; // Supabase API і тайли карти — завжди мережа
   e.respondWith((async () => {
     const cache = await caches.open(CACHE);
     if (isLib) { // бібліотеки з фіксованою версією: спершу кеш

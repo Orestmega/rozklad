@@ -15,6 +15,6 @@ try { v ??= execSync("git rev-parse --short=8 HEAD").toString().trim(); } catch 
 const edit = (file, fn) => { const u = new URL(file, dist); writeFileSync(u, fn(readFileSync(u, "utf8"))); };
 const tag = (s) => s.replace(/((?:\.\/)?(?:lib\/)?[\w-]+\.(?:js|css))(["'])/g, `$1?v=${v}$2`);
 edit("index.html", (s) => s.replace(/(href|src)="(styles\.css|app\.js)"/g, `$1="$2?v=${v}"`));
-for (const f of ["app.js", "lib/icons.js"]) edit(f, (s) => s.replace(/from "(\.\/[^"]+\.js)"/g, `from "$1?v=${v}"`));
+for (const f of ["app.js", "map.js", "lib/icons.js"]) edit(f, (s) => s.replace(/from "(\.\/[^"]+\.js)"/g, `from "$1?v=${v}"`));
 edit("sw.js", (s) => s.replace(/const CACHE = "[^"]+"/, `const CACHE = "rozklad-${v}"`).replace(/const SHELL = \[[\s\S]*?\];/, (m) => tag(m)));
 console.log("dist ok, version", v);
