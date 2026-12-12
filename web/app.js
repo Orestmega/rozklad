@@ -243,6 +243,7 @@ addEventListener("resize", () => { $("#tabbar .ind").classList.remove("ready"); 
 
 function switchTab(tab) {
   if (tab === S.tab) return;
+  if (tab === "settings") refreshPush();
   S.tab = tab;
   render({ animate: true, force: true });
   scrollTo(0, 0);
@@ -444,8 +445,9 @@ const routeShort = (id) => T.routes.find((r) => r.route_id === id)?.short_name?.
 function routeColor(id) {
   const ids = [...new Set(T.options.flatMap((o) => o.route_ids))].sort();
   const i = ids.indexOf(id);
-  return ROUTE_COLORS[(i < 0 ? ids.length : i) % ROUTE_COLORS.length];
+  return i < 0 ? "#8a99ad" : ROUTE_COLORS[i % ROUTE_COLORS.length];
 }
+const myRouteNames = () => [...new Set(T.options.flatMap((o) => o.route_ids))].map(routeShort).join(", ");
 const placeOf = (code) => T.places.find((p) => p.code === code);
 const stopName = (id) => T.stops.get(id)?.name ?? id;
 
@@ -481,7 +483,7 @@ async function loadAllStops() {
 }
 
 async function loadTransit() {
-  const { data, error } = await sb.functions.invoke("transit", { method: "GET" });
+  const { data, error } = await sb.functions.invoke(T.showAll ? "transit?all=1" : "transit", { method: "GET" });
   if (!error && data && !data.error) T.transit = data;
 }
 
@@ -562,7 +564,12 @@ function renderDepartures(o) {
 
 function renderMapPanel() {
   const g = T.transit?.gps;
-  const gpsLine = !T.transit ? "Завантажую автобуси…" : g?.ok ? `Живі дані · ${g.age} с тому` : "Без GPS — час за розкладом";
+  const mineNow = (T.transit?.vehicles ?? []).filter((v) => v.mine !== false).length;
+  const allNow = (T.transit?.vehicles ?? []).length;
+  const gpsLine = !T.transit ? "Завантажую автобуси…"
+    : !g?.ok ? "Без GPS — час за розкладом"
+    : mineNow ? `Наживо: ${mineNow} ${plural(mineNow, "автобус", "автобуси", "автобусів")} на твоїх маршрутах · ${g.age} с тому`
+    : `GPS працює, але зараз на маршрутах ${myRouteNames()} автобусів немає${T.showAll ? ` · у місті ${allNow}` : ""}`;
   const byBld = groupBy(T.options, "building");
   const buildings = T.places.filter((p) => p.code !== "home");
   const home = placeOf("home");
@@ -571,10 +578,10 @@ function renderMapPanel() {
     ${T.options.length ? [...byBld].map(([b, opts]) => opts.map((o) => `<section class="route-card">
       <header>
         <span class="bld">${esc(b)}</span>
-        <div><b>${esc(stopName(o.board_stop_id))}</b><span>${icon("arrow")}${esc(stopName(o.alight_stop_id))}</span></div>
+        <div><b>${esc(stopName(o.board_stop_id))}</b><span>${o.alight_stop_id ? icon("arrow") + esc(stopName(o.alight_stop_id)) : "лише підʼїзд до зупинки"}</span></div>
         <button class="iconbtn" data-action="opt-edit" data-id="${o.id}" aria-label="Змінити">${icon("edit")}</button>
       </header>
-      <p class="route-meta">${o.route_ids.map((r) => `<span class="rchip" style="--c:${routeColor(r)}">${esc(routeShort(r))}</span>`).join("")}<span>пішки ${o.walk_to_min} + ${o.walk_from_min} хв</span></p>
+      <p class="route-meta">${o.route_ids.map((r) => `<span class="rchip" style="--c:${routeColor(r)}">${esc(routeShort(r))}</span>`).join("")}<span>${o.alight_stop_id ? `пішки ${o.walk_to_min} + ${o.walk_from_min} хв` : `пішки ${o.walk_to_min} хв · далі сам`}</span></p>
       ${renderDepartures(o)}
     </section>`).join("")).join("") : `<div class="empty">${icon("bus")}<b>Ще немає маршрутів</b><p>Додай, як ти їздиш до корпусу.</p></div>`}
     <button class="btn ghost" data-action="opt-new" style="margin-top:12px">${icon("plus")}Додати варіант дороги</button>
@@ -587,7 +594,7 @@ function renderMapPanel() {
 }
 
 function commuteTile(l) {
-  const opts = T.options.filter((o) => o.building === l.building);
+  const opts = T.options.filter((o) => o.building === l.building && o.alight_stop_id);
   const place = placeOf(l.building);
   let title, sub;
   if (!T.cfgLoaded) { title = "Маршрут"; sub = "Завантажую…"; }
@@ -607,6 +614,7 @@ function renderMap() {
     <div class="mapwrap">
       <div id="mapbox" class="map"></div>
       <button class="iconbtn map-me" data-action="map-me" aria-label="Де я">${icon("target")}</button>
+      <button class="pill map-all" data-action="map-all" aria-pressed="${!!T.showAll}">${icon("bus")}Усі автобуси</button>
       <div id="pickbar" class="pickbar" hidden><span></span><button class="pill" data-action="pick-cancel">Скасувати</button></div>
     </div>
     <div id="map-panel">${renderMapPanel()}</div>`;
@@ -624,7 +632,7 @@ function openOptionSheet() {
       <div class="group set">
         <div class="row"><span>Корпус</span><div class="seg" style="--n:${letters.length};--k:${Math.max(0, letters.indexOf(e.building))};width:${letters.length * 44}px">${letters.map((c) => `<button data-action="opt-bld" data-v="${esc(c)}" aria-pressed="${e.building === c}">${esc(c)}</button>`).join("")}</div></div>
         <div class="row"><span>Сідаю<small>${esc(e.board_stop_id ? stopName(e.board_stop_id) : "не вибрано")}</small></span><button class="link" data-action="opt-pick" data-v="board">Вибрати</button></div>
-        <div class="row"><span>Виходжу<small>${esc(e.alight_stop_id ? stopName(e.alight_stop_id) : "не вибрано")}</small></span><button class="link" data-action="opt-pick" data-v="alight">Вибрати</button></div>
+        <div class="row"><span>Виходжу<small>${esc(e.alight_stop_id ? stopName(e.alight_stop_id) : "необовʼязково: без неї покажу лише підʼїзд")}</small></span>${e.alight_stop_id ? '<button class="link" data-action="opt-alight-clear">Прибрати</button>' : ""}<button class="link" data-action="opt-pick" data-v="alight">Вибрати</button></div>
         <div class="row"><span>Пішки до зупинки</span>${stepper("walk_to_min", e.walk_to_min)}</div>
         <div class="row"><span>Від зупинки до аудиторії</span>${stepper("walk_from_min", e.walk_from_min)}</div>
       </div>
@@ -632,7 +640,7 @@ function openOptionSheet() {
         <select class="pill" id="route-add" data-action="opt-route-add"><option value="">+ маршрут</option>${T.routes.filter((r) => !e.route_ids.includes(r.route_id)).map((r) => `<option value="${esc(r.route_id)}">${esc(r.short_name)} · ${esc(r.long_name ?? "")}</option>`).join("")}</select>
       </div>
       <p class="note" style="margin:0 2px 16px">Розклад для щойно доданого маршруту підтягнеться під час нічного оновлення; живі автобуси видно одразу.</p>
-      <button class="btn" data-action="opt-save" ${e.board_stop_id && e.alight_stop_id && e.route_ids.length && e.building ? "" : "disabled"}>Зберегти</button>
+      <button class="btn" data-action="opt-save" ${e.board_stop_id && e.route_ids.length && e.building ? "" : "disabled"}>Зберегти</button>
       ${e.id ? '<button class="btn ghost" data-action="opt-delete">Видалити варіант</button>' : ""}
     </div>`;
 }
@@ -682,6 +690,68 @@ async function saveOption() {
   updateMapPanel();
 }
 
+// ---------- Сповіщення ----------
+const P = { supported: "PushManager" in window && "serviceWorker" in navigator && "Notification" in window, subscribed: null, busy: false };
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent);
+const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+const b64uToBytes = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4)), (c) => c.charCodeAt(0));
+
+async function refreshPush() {
+  if (!P.supported) return;
+  const reg = await navigator.serviceWorker.ready;
+  const sub = await reg.pushManager.getSubscription();
+  const was = P.subscribed;
+  P.subscribed = !!sub && Notification.permission === "granted";
+  if (was !== P.subscribed && S.tab === "settings") render({ keepScroll: true });
+}
+
+async function enablePush() {
+  // Запит дозволу — першим кроком, прямо в обробнику натискання (вимога iOS).
+  const perm = await Notification.requestPermission();
+  if (perm !== "granted") { toast(isIOS ? "Дозволь сповіщення: Параметри → Сповіщення → Розклад" : "Сповіщення заборонено в браузері"); return; }
+  P.busy = true; render({ keepScroll: true });
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const sub = (await reg.pushManager.getSubscription()) ?? await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64uToBytes(CONFIG.vapidPublicKey) });
+    const { data, error } = await sb.functions.invoke("push", { body: { action: "subscribe", subscription: sub.toJSON() } });
+    if (error || !data?.ok) throw new Error("subscribe");
+    P.subscribed = true;
+    toast("Сповіщення увімкнено", true);
+  } catch {
+    toast("Не вдалося увімкнути сповіщення");
+  }
+  P.busy = false; render({ keepScroll: true });
+}
+
+async function disablePush() {
+  const reg = await navigator.serviceWorker.ready;
+  const sub = await reg.pushManager.getSubscription();
+  if (sub) { await sb.functions.invoke("push", { body: { action: "unsubscribe", endpoint: sub.endpoint } }); await sub.unsubscribe(); }
+  P.subscribed = false; toast("Сповіщення вимкнено", true); render({ keepScroll: true });
+}
+
+async function testPush() {
+  P.busy = true; render({ keepScroll: true });
+  const { data, error } = await sb.functions.invoke("push", { body: { action: "test" } });
+  P.busy = false; render({ keepScroll: true });
+  toast(!error && data?.ok ? "Надіслано — сповіщення має зʼявитися за кілька секунд" : "Не вдалося надіслати", !error && data?.ok);
+}
+
+function renderPushSection() {
+  let status, action = "";
+  if (!P.supported) status = isIOS && !standalone ? "Відкрий «Розклад» з іконки на головному екрані — у Safari сповіщення не працюють" : "Цей браузер не підтримує сповіщення";
+  else if (isIOS && !standalone) status = "Відкрий «Розклад» з іконки на головному екрані — у Safari сповіщення не працюють";
+  else if (Notification.permission === "denied") status = "Заборонено. Дозволь у Параметрах iPhone → Сповіщення → Розклад";
+  else if (P.subscribed) { status = "Увімкнено на цьому пристрої"; action = `<button class="link" data-action="push-off" style="color:var(--signal)">Вимкнути</button>`; }
+  else { status = "Вимкнено"; action = `<button class="link" data-action="push-on">Увімкнути</button>`; }
+  return `<h2>Сповіщення</h2>
+    <div class="group set">
+      <div class="row"><span>${icon("info")} Push-сповіщення<small class="${P.subscribed ? "" : "warn"}">${status}</small></span>${P.busy ? `<span class="spinning">${icon("refresh")}</span>` : action}</div>
+      ${P.subscribed ? `<div class="row"><span>Перевірка<small>Прийде тестове сповіщення</small></span><button class="link" data-action="push-test">Надіслати</button></div>` : ""}
+    </div>
+    <p class="note">Нагадування «час збиратися» й «автобус наближається» почнуть приходити, щойно підключу розрахунок «коли виходити».</p>`;
+}
+
 function renderSettings() {
   const g = Number(S.settings.subgroup);
   return `<p class="eyebrow">Версія ${esc(CONFIG.version)}</p><h1>Налаштування</h1>
@@ -697,6 +767,7 @@ function renderSettings() {
       <div class="row"><span>Тема</span>
         <div class="seg wide" style="--n:3;--k:${["auto", "light", "dark"].indexOf(getTheme())}">${[["auto", "Авто"], ["light", "Світла"], ["dark", "Темна"]].map(([v, t]) => `<button data-action="theme" data-v="${v}" aria-pressed="${getTheme() === v}">${t}</button>`).join("")}</div></div>
     </div>
+    ${renderPushSection()}
     <h2>Обліковий запис</h2>
     <div class="group set">
       <div class="row"><span>Пошта</span><span class="muted">${esc(S.session?.user?.email)}</span></div>
@@ -748,6 +819,11 @@ document.addEventListener("click", async (e) => {
     await setAttendance(l, attend, t.dataset.scope);
   } else if (act === "sheet-close") closeSheet();
   else if (act === "map-me") T.view?.centerOnMe();
+  else if (act === "map-all") { T.showAll = !T.showAll; t.setAttribute("aria-pressed", T.showAll); await loadTransit(); if (T.view && T.transit) T.view.setBuses(T.transit.vehicles, routeColor); updateMapPanel(); }
+  else if (act === "opt-alight-clear") { T.edit.alight_stop_id = null; openOptionSheet(); }
+  else if (act === "push-on") enablePush();
+  else if (act === "push-off") disablePush();
+  else if (act === "push-test") testPush();
   else if (act === "opt-edit") { T.edit = structuredClone(T.options.find((o) => o.id === Number(t.dataset.id))); openOptionSheet(); }
   else if (act === "opt-new") { T.edit = { building: T.places.find((p) => p.code !== "home")?.code ?? "Б", board_stop_id: null, alight_stop_id: null, route_ids: [], walk_to_min: 5, walk_from_min: 5 }; openOptionSheet(); }
   else if (act === "opt-close") { T.edit = null; closeSheet(); }
@@ -827,6 +903,7 @@ async function start() {
     S.login.mode = data === false ? "signup" : "signin";
   }
   render({ animate: true });
+  if (S.tab === "settings") refreshPush();
   const splash = $("#splash");
   setTimeout(() => { splash.classList.add("gone"); setTimeout(() => splash.remove(), 300); }, reduceMotion.matches ? 0 : 350);
   if (session) loadData();

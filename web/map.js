@@ -89,14 +89,14 @@ export class MapView {
     const seen = new Set();
     for (const v of vehicles) {
       seen.add(v.id);
-      const html = `<span class="bus-dot" style="--c:${colorOf(v.routeId)}"><i style="transform:rotate(${v.bearing ?? 0}deg)"></i>${esc(String(v.route).replace(/^[А-ЯA-Z]+/, ""))}</span>`;
+      const html = `<span class="bus-dot" style="--c:${colorOf(v.routeId)}"><i style="transform:rotate(${v.bearing ?? 0}deg)"></i>${esc(v.mine === false ? String(v.route) : String(v.route).replace(/^[А-ЯA-Z]+/, ""))}</span>`;
       let b = this.buses.get(v.id);
       if (!b) {
-        const m = L.marker([v.lat, v.lon], { icon: this.pin("busm" + (v.fresh ? "" : " stale"), html, [44, 30]), zIndexOffset: 800, keyboard: false }).addTo(g);
+        const m = L.marker([v.lat, v.lon], { icon: this.pin("busm" + (v.fresh ? "" : " stale") + (v.mine === false ? " other" : ""), html, [44, 30]), zIndexOffset: v.mine === false ? 700 : 800, keyboard: false }).addTo(g);
         b = { m, from: [v.lat, v.lon], to: [v.lat, v.lon], t0: 0 };
         this.buses.set(v.id, b);
       } else {
-        b.m.setIcon(this.pin("busm" + (v.fresh ? "" : " stale"), html, [44, 30]));
+        b.m.setIcon(this.pin("busm" + (v.fresh ? "" : " stale") + (v.mine === false ? " other" : ""), html, [44, 30]));
         const cur = b.m.getLatLng();
         b.from = [cur.lat, cur.lng];
         b.to = [v.lat, v.lon];
