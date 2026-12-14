@@ -2,7 +2,6 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.120.0";
 import { CONFIG } from "./config.js";
 import { kyivToday, mondayOf, addDays } from "./lib/timetable.js";
 import { icon, subjectIcon } from "./lib/icons.js";
-import { dotMatrix } from "./lib/dotmatrix.js";
 import { MapView, ROUTE_COLORS } from "./map.js";
 
 const sb = createClient(CONFIG.supabaseUrl, CONFIG.supabaseKey, {
@@ -20,6 +19,7 @@ const S = {
   rules: new Map(),
   overrides: new Map(),
   settings: { subgroup: 1 },
+  days: new Map(),
   fetches: [],
   loadedAt: null,
   loaded: false,
@@ -159,13 +159,15 @@ function loadCache() {
 async function loadData() {
   const { from, to } = range();
   try {
-    const [l, r, o, s, f] = await Promise.all([
+    const [l, r, o, s, f, dsr] = await Promise.all([
       sb.from("lessons").select("*").gte("date", from).lte("date", to).is("removed_at", null).order("date").order("pair"),
       sb.from("attendance_rules").select("rule_key,attend"),
       sb.from("attendance_overrides").select("lesson_id,attend").gte("lesson_id", from).lte("lesson_id", to + "~"),
       sb.from("user_settings").select("*").maybeSingle(),
       sb.from("timetable_fetches").select("*").gte("week_start", from).order("fetched_at", { ascending: false }).limit(40),
+      sb.from("day_settings").select("*"),
     ]);
+    S.days = new Map((dsr.data ?? []).map((x) => [x.dow, x]));
     const err = [l, r, o, s, f].find((x) => x.error)?.error;
     if (err) throw err;
     S.lessons = l.data.filter((x) => x.type !== "ПрС");
@@ -244,6 +246,8 @@ addEventListener("resize", () => { $("#tabbar .ind").classList.remove("ready"); 
 
 function switchTab(tab) {
   if (tab === S.tab) return;
+  planTimer(tab === "today");
+  if (tab === "settings") loadTokens();
   if (tab === "settings") refreshPush();
   S.tab = tab;
   render({ animate: true, force: true });
@@ -400,6 +404,9 @@ function nextLesson() {
   return { l: next, sameDay, index: sameDay.indexOf(next), live: next.date === today && minutes(next.start_time) <= now };
 }
 
+// Великий час: звичайні цифри, кожна плавно виїжджає знизу.
+const bigTime = (s, cls = "") => `<span class="bt ${cls}" aria-label="${s}">${[...s].map((c, i) => `<i style="--i:${i}">${c}</i>`).join("")}</span>`;
+
 function dayWord(date) {
   const today = kyivToday();
   if (date === today) return "Сьогодні";
@@ -435,7 +442,7 @@ function renderToday() {
   return `${head}
     <section class="hero">
       <div class="top">${live ? '<span class="live"><i></i>Іде зараз</span>' : "<span>Наступна пара</span>"}<span class="when">${dayWord(l.date)}</span></div>
-      <div class="time">${dotMatrix(hm(l.start_time))}${dotMatrix(hm(l.end_time), "end")}</div>
+      <div class="time">${bigTime(hm(l.start_time))}<small>${hm(l.end_time)}</small></div>
       ${cd ? `<div class="count">${cd}</div>` : ""}
       <div class="subj"><div class="badge">${subjectIcon(l.subject)}</div>
         <div><div class="name">${esc(l.subject)}</div><div class="meta">${meta}</div></div></div>
@@ -443,9 +450,77 @@ function renderToday() {
     </section>
     ${nudge}
     <h2>Коли виходити</h2>
-    ${commuteTile(l)}
+    ${planCard()}
     ${rest.length ? `<h2>Далі ${dayWord(l.date) === "Сьогодні" ? "сьогодні" : ""}</h2><div class="group simple">${rest.map((x) => `<div class="row">${subjectIcon(x.subject)}
         <div><div class="s">${esc(x.subject)}</div><div class="m">${[x.type, x.room].filter(Boolean).map(esc).join(" · ")}</div></div><div class="t">${hm(x.start_time)}</div></div>`).join("")}</div>` : ""}`;
+}
+
+// ---------- Коли виходити ----------
+const PL = { data: null, timer: null, loading: false };
+const clk = (ms) => new Intl.DateTimeFormat("uk-UA", { timeZone: "Europe/Kyiv", hour: "2-digit", minute: "2-digit" }).format(new Date(ms));
+const routeNo = (r) => String(r ?? "").replace(/^[А-ЯA-Z]+/, "");
+
+async function loadPlan() {
+  if (PL.loading) return;
+  PL.loading = true;
+  const { data, error } = await sb.functions.invoke("plan", { method: "GET" });
+  PL.loading = false;
+  if (!error && data && !data.error) PL.data = data;
+  if (S.tab === "today") render({ keepScroll: true });
+}
+function planTimer(on) {
+  clearInterval(PL.timer);
+  if (on) { loadPlan(); PL.timer = setInterval(() => !document.hidden && loadPlan(), 30000); }
+}
+
+const MODE = { gps: ["GPS", "gps"], planned: ["за розкладом · уточню ближче", ""], schedule: ["без GPS · за розкладом", "warn"], interval: ["орієнтовно · ручний інтервал", "warn"] };
+
+function busRow(label, b, needArrive) {
+  if (!b) return "";
+  const ok = b.arrive <= needArrive;
+  return `<div class="dep">
+    <span class="rchip" style="--c:${routeColor(b.routeId)}">${esc(routeNo(b.route))}</span>
+    <div><b>${label} · ${clk(b.dep)}</b><span>вийти о ${clk(b.leave)} · на місці ${clk(b.arrive)}</span></div>
+    <em class="${ok ? "gps" : "late"}">${ok ? `запас ${b.marginMin} хв` : `запізн. ${-b.marginMin} хв`}</em>
+  </div>`;
+}
+
+function planCard() {
+  const d = PL.data;
+  if (!d) return `<div class="sk" style="height:180px;border-radius:22px"></div>`;
+  const t = d.target, p = d.plan;
+  if (!t) return `<div class="tile"><div class="badge">${icon("bus")}</div><div><b>Сьогодні дорогу не рахую</b><span>Найближча пара — не перша за день. Увімкни «після перерви» в налаштуваннях, якщо треба.</span></div></div>`;
+  const forWhat = `${dayWord(t.date)}, до пари о ${t.startTime}${t.building ? " · корпус " + esc(t.building) : ""}`;
+  const fix = (title, sub) => `<a class="tile" href="#map"><div class="badge">${icon("alert")}</div><div><b>${title}</b><span>${sub}</span></div><span class="go">${icon("chevron")}</span></a>`;
+  if (!p || p.status === "nobuilding") return fix("Корпус невідомий", "В аудиторії не вказано корпус");
+  if (p.status === "noplace") return fix(`Корпус ${esc(t.building)}: адресу не задано`, "Познач його на карті, щоб рахувати дорогу");
+  if (p.status === "noroute") return fix(`До корпусу ${esc(t.building)} маршруту немає`, "Додай варіант дороги на карті");
+  if (p.status === "nodata") return fix("Немає даних про автобуси", "Не вигадую прибуття. Задай ручний інтервал у маршруті на карті");
+  const now = Date.now();
+  if (p.status === "late") {
+    const r = p.rec;
+    return `<section class="leave late"><div class="leave-top"><span>${forWhat}</span></div>
+      <b class="leave-title">Вчасно вже не встигаєш</b>
+      ${r ? `<p class="leave-sub">Найшвидше: ${esc(routeNo(r.route))} з «${esc(r.boardName)}» о ${clk(r.dep)}, на місці о ${clk(r.arrive)} — запізнення ~${p.lateMin} хв.</p>` : ""}</section>`;
+  }
+  const r = p.rec;
+  const [modeText, modeCls] = MODE[p.mode] ?? ["", ""];
+  const prepNow = now >= p.prepareAt && now < p.leaveAt;
+  const goNow = now >= p.leaveAt;
+  return `<section class="leave ${prepNow || goNow ? "urgent" : ""}">
+    <div class="leave-top"><span>${forWhat}</span><em class="${modeCls}">${p.mode === "gps" ? '<i class="pulse"></i>' : ""}${modeText}</em></div>
+    <div class="leave-main">
+      <div><small>${goNow ? "Виходь зараз" : prepNow ? "Збирайся · вийти о" : "Вийти о"}</small>${bigTime(clk(p.leaveAt), "leave-t")}</div>
+      <div class="leave-bus"><span class="rchip big" style="--c:${routeColor(r.routeId)}">${esc(routeNo(r.route))}</span><span>о ${clk(r.dep)}</span></div>
+    </div>
+    <p class="leave-sub">${icon("walk")} до «${esc(r.boardName)}» → ${esc(d.route?.alightName ?? "")} · на місці о ${clk(r.arrive)}, запас ${r.marginMin} хв · збиратися о ${clk(p.prepareAt)}</p>
+    ${p.unconfirmedLater ? `<p class="leave-note">Наступним (${esc(routeNo(p.unconfirmedLater.route))} о ${clk(p.unconfirmedLater.dep)}) теж встигаєш за розкладом, але його ще немає на маршруті — надійніше цей.</p>` : ""}
+    <div class="deps">
+      ${busRow("Цей", p.thisBus, p.needArrive)}
+      ${p.nextBus && p.nextBus !== p.thisBus ? busRow("Наступний", p.nextBus, p.needArrive) : ""}
+      ${p.lastOk && ![p.thisBus?.dep, p.nextBus?.dep].includes(p.lastOk.dep) ? busRow("Останній, яким встигаєш", p.lastOk, p.needArrive) : ""}
+    </div>
+  </section>`;
 }
 
 // ---------- Карта й дорога ----------
@@ -759,7 +834,82 @@ function renderPushSection() {
       <div class="row"><span>${icon("info")} Push-сповіщення<small class="${P.subscribed ? "" : "warn"}">${status}</small></span>${P.busy ? `<span class="spinning">${icon("refresh")}</span>` : action}</div>
       ${P.subscribed ? `<div class="row"><span>Перевірка<small>Прийде тестове сповіщення</small></span><button class="link" data-action="push-test">Надіслати</button></div>` : ""}
     </div>
-    <p class="note">Нагадування «час збиратися» й «автобус наближається» почнуть приходити, щойно підключу розрахунок «коли виходити».</p>`;
+    <p class="note">Нагадування приходять для першої вибраної пари дня (і після великої перерви, якщо ввімкнено). Які саме — налаштовуй вище, «Нагадування по днях». За вимкнені пари нагадувань немає.</p>`;
+}
+
+const DAY_DEFAULTS = { remind_prepare: true, remind_bus: true, remind_leave: false, evening_summary: false, route_after_break: false };
+const DAY_FLAGS = [["remind_prepare", "Збори"], ["remind_bus", "Автобус"], ["remind_leave", "Виходь"], ["evening_summary", "Підсумок увечері"], ["route_after_break", "Після перерви"]];
+const PROFILE_FIELDS = [["prep_min", "Час на збори"], ["buffer_min", "Запас до пари"], ["bus_warn_min", "Попереджати про автобус за"], ["walk_extra_min", "Додатково пішки"]];
+const PROFILE_DEFAULTS = { winter: { prep_min: 25, buffer_min: 5, bus_warn_min: 3, walk_extra_min: 2 }, summer: { prep_min: 20, buffer_min: 5, bus_warn_min: 3, walk_extra_min: 0 } };
+const daySet = (dow) => ({ ...DAY_DEFAULTS, ...(S.days?.get(dow) ?? {}) });
+const profileName = () => S.settings.profile ?? "winter";
+const profileVals = () => ({ ...PROFILE_DEFAULTS[profileName()], ...(S.settings.profiles?.[profileName()] ?? {}) });
+
+let saveSettingsT = null;
+function saveSettingsSoon() {
+  saveCache();
+  clearTimeout(saveSettingsT);
+  saveSettingsT = setTimeout(async () => {
+    const { error } = await sb.from("user_settings").upsert({ subgroup: S.settings.subgroup, profile: profileName(), profiles: S.settings.profiles ?? PROFILE_DEFAULTS, updated_at: new Date().toISOString() });
+    if (error) toast("Не вдалося зберегти"); else PL.data = null;
+  }, 600);
+}
+
+function renderRouteSettings() {
+  const v = profileVals();
+  const dows = [1, 2, 3, 4, 5].concat(S.lessons.some((l) => l.dow === 6) ? [6] : []);
+  const DN = ["", "Пн", "Вт", "Ср", "Чт", "Пт", "Сб"];
+  return `<h2>Дорога</h2>
+    <div class="group set">
+      <div class="row"><span>Профіль</span><div class="seg" style="--n:2;--k:${profileName() === "summer" ? 1 : 0}">
+        <button data-action="profile" data-v="winter" aria-pressed="${profileName() === "winter"}">Зима</button>
+        <button data-action="profile" data-v="summer" aria-pressed="${profileName() === "summer"}">Літо</button></div></div>
+      ${PROFILE_FIELDS.map(([f, t]) => `<div class="row"><span>${t}<small>хвилин</small></span><div class="stepper"><button data-action="pstep" data-f="${f}" data-d="-1" aria-label="менше">${icon("minus")}</button><b>${v[f]}</b><button data-action="pstep" data-f="${f}" data-d="1" aria-label="більше">${icon("plus")}</button></div></div>`).join("")}
+    </div>
+    <p class="note">Хвилини пішки до зупинки й від зупинки задаються в кожному маршруті на карті; «додатково пішки» додається до обох (взимку повільніше).</p>
+    <h2>Нагадування по днях</h2>
+    <div class="group set days-set">${dows.map((d) => `<div class="row"><span>${DN[d]}</span><div class="flags">${DAY_FLAGS.map(([f, t]) => `<button class="flag" data-action="dayflag" data-dow="${d}" data-f="${f}" aria-pressed="${daySet(d)[f]}">${t}</button>`).join("")}</div></div>`).join("")}</div>
+    <p class="note">«Збори» — коли час збиратися; «Автобус» — коли твій автобус (за GPS) наближається; «Після перерви» — рахувати дорогу з дому й для пари після великої перерви.</p>`;
+}
+
+// ---------- Віджет: токени ----------
+const W = { tokens: null, fresh: null };
+async function loadTokens() {
+  const { data } = await sb.from("widget_tokens").select("id,label,created_at,last_used_at").is("revoked_at", null).order("created_at");
+  W.tokens = data ?? [];
+  if (S.tab === "settings") render({ keepScroll: true });
+}
+async function createToken() {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  const token = "rzk_" + btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  const hash = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token)))].map((b) => b.toString(16).padStart(2, "0")).join("");
+  const { error } = await sb.from("widget_tokens").insert({ token_hash: hash, label: "Scriptable" });
+  if (error) return toast("Не вдалося створити токен");
+  W.fresh = token;
+  await loadTokens();
+  openTokenSheet();
+}
+function openTokenSheet() {
+  $("#sheet-root").innerHTML = `<div class="backdrop" data-action="token-close"></div>
+    <div class="sheet" role="dialog" aria-modal="true">
+      <div class="grab"></div>
+      <div class="sbadge">${icon("phone")}</div>
+      <h3>Токен для віджета</h3>
+      <p>Показую один раз. Скопіюй і встав у Scriptable, коли скрипт попросить. Відкликати можна тут у будь-який момент.</p>
+      <div class="token">${esc(W.fresh)}</div>
+      <button class="btn" data-action="token-copy">${icon("check")}Скопіювати</button>
+      <button class="btn ghost" data-action="token-close">Готово</button>
+    </div>`;
+}
+function renderWidgetSection() {
+  const list = W.tokens;
+  return `<h2>Віджет</h2>
+    <div class="group set">
+      ${list === null ? '<div class="row"><span class="muted">Завантажую…</span></div>' : list.map((t) => `<div class="row"><span>${icon("phone")} ${esc(t.label)}<small>${t.last_used_at ? "востаннє " + stamp(t.last_used_at) : "ще не використовувався"}</small></span><button class="link" data-action="token-revoke" data-id="${t.id}" style="color:var(--signal)">Відкликати</button></div>`).join("")}
+      <div class="row"><span>Новий токен<small>для Scriptable на iPhone</small></span><button class="link" data-action="token-new">Створити</button></div>
+    </div>
+    <button class="btn ghost" data-action="widget-copy" style="margin-top:10px">${icon("code")}Скопіювати код віджета</button>
+    <p class="note">У Scriptable: «+» → встав код → назви «Розклад» → запусти й встав токен. Потім додай віджет Scriptable на головний екран і вибери скрипт «Розклад».</p>`;
 }
 
 function renderSettings() {
@@ -777,7 +927,9 @@ function renderSettings() {
       <div class="row"><span>Тема</span>
         <div class="seg wide" style="--n:3;--k:${["auto", "light", "dark"].indexOf(getTheme())}">${[["auto", "Авто"], ["light", "Світла"], ["dark", "Темна"]].map(([v, t]) => `<button data-action="theme" data-v="${v}" aria-pressed="${getTheme() === v}">${t}</button>`).join("")}</div></div>
     </div>
+    ${renderRouteSettings()}
     ${renderPushSection()}
+    ${renderWidgetSection()}
     <h2>Обліковий запис</h2>
     <div class="group set">
       <div class="row"><span>Пошта</span><span class="muted">${esc(S.session?.user?.email)}</span></div>
@@ -833,6 +985,31 @@ document.addEventListener("click", async (e) => {
   else if (act === "push-on") enablePush();
   else if (act === "push-off") disablePush();
   else if (act === "push-test") testPush();
+  else if (act === "profile") { S.settings = { ...S.settings, profile: t.dataset.v }; saveSettingsSoon(); render({ keepScroll: true }); }
+  else if (act === "pstep") {
+    const name = profileName(), v = profileVals(), f = t.dataset.f;
+    v[f] = Math.max(0, Math.min(f === "prep_min" ? 120 : 30, v[f] + Number(t.dataset.d)));
+    S.settings = { ...S.settings, profiles: { ...PROFILE_DEFAULTS, ...(S.settings.profiles ?? {}), [name]: v } };
+    saveSettingsSoon(); render({ keepScroll: true });
+  } else if (act === "dayflag") {
+    const dow = Number(t.dataset.dow), f = t.dataset.f, cur = daySet(dow);
+    const row = { ...cur, dow, [f]: !cur[f] };
+    delete row.user_id;
+    S.days.set(dow, row); render({ keepScroll: true });
+    const { error } = await sb.from("day_settings").upsert(row);
+    if (error) toast("Не вдалося зберегти"); else PL.data = null;
+  } else if (act === "token-new") createToken();
+  else if (act === "widget-copy") {
+    const code = await fetch("widget/rozklad-widget.js", { cache: "no-cache" }).then((r) => r.text()).catch(() => null);
+    if (!code) toast("Не вдалося завантажити код");
+    else await navigator.clipboard.writeText(code).then(() => toast("Код віджета скопійовано", true), () => toast("Не вдалося скопіювати"));
+  }
+  else if (act === "token-copy") { await navigator.clipboard.writeText(W.fresh).then(() => toast("Скопійовано", true), () => toast("Виділи й скопіюй вручну")); }
+  else if (act === "token-close") { W.fresh = null; closeSheet(); }
+  else if (act === "token-revoke") {
+    const { error } = await sb.from("widget_tokens").update({ revoked_at: new Date().toISOString() }).eq("id", Number(t.dataset.id));
+    toast(error ? "Не вдалося відкликати" : "Токен відкликано", !error); loadTokens();
+  }
   else if (act === "opt-edit") { T.edit = structuredClone(T.options.find((o) => o.id === Number(t.dataset.id))); openOptionSheet(); }
   else if (act === "opt-new") { T.edit = { building: T.places.find((p) => p.code !== "home")?.code ?? "Б", board_stop_id: null, alight_stop_id: null, route_ids: [], walk_to_min: 5, walk_from_min: 5 }; openOptionSheet(); }
   else if (act === "opt-close") { T.edit = null; closeSheet(); }
@@ -912,14 +1089,15 @@ async function start() {
     S.login.mode = data === false ? "signup" : "signin";
   }
   render({ animate: true });
-  if (S.tab === "settings") refreshPush();
+  if (S.tab === "settings") { refreshPush(); loadTokens(); }
+  if (S.tab === "today" && session) planTimer(true);
   const splash = $("#splash");
   setTimeout(() => { splash.classList.add("gone"); setTimeout(() => splash.remove(), 300); }, reduceMotion.matches ? 0 : 350);
   if (session) loadData();
   sb.auth.onAuthStateChange((_ev, s) => {
     const was = !!S.session;
     S.session = s;
-    if (!was && s) { S.tab = "today"; render({ animate: true }); loadData(); }
+    if (!was && s) { S.tab = "today"; render({ animate: true }); loadData(); planTimer(true); }
     if (was && !s) render();
   });
 }
