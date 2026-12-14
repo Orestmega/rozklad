@@ -452,7 +452,9 @@
   "functions": {
     "timetable-sync": { "verify_jwt": false },
     "transit": { "verify_jwt": false },
-    "push": { "verify_jwt": false }
+    "push": { "verify_jwt": false },
+    "plan": { "verify_jwt": false },
+    "remind": { "verify_jwt": false }
   },
 
   "edge_runtime": {
