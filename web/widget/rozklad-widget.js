@@ -134,7 +134,6 @@ function build(res, family) {
   g.startPoint = new Point(0, 0);
   g.endPoint = new Point(1, 1);
   w.backgroundGradient = g;
-  w.url = "https://orestmega.github.io/rozklad/#today";
 
   if (res.error) {
     w.setPadding(14, 14, 14, 14);
