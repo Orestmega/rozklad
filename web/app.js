@@ -20,6 +20,7 @@ const S = {
   overrides: new Map(),
   settings: { subgroup: 1 },
   days: new Map(),
+  autoRules: new Set(),
   fetches: [],
   loadedAt: null,
   loaded: false,
@@ -115,9 +116,10 @@ async function setAttendance(l, attend, scope) {
   let ops;
   if (scope === "rule") {
     S.rules.set(l.rule_key, attend);
+    S.autoRules.delete(l.rule_key);
     S.overrides.delete(l.id);
     ops = [
-      sb.from("attendance_rules").upsert({ rule_key: l.rule_key, attend, updated_at: now }),
+      sb.from("attendance_rules").upsert({ rule_key: l.rule_key, attend, auto: false, updated_at: now }),
       sb.from("attendance_overrides").delete().eq("lesson_id", l.id),
     ];
   } else if (scope === "week") {
@@ -144,7 +146,7 @@ const range = () => { const mon = mondayOf(kyivToday()); return { from: mon, to:
 
 function saveCache() {
   localStorage.setItem(CACHE_KEY, JSON.stringify({
-    lessons: S.lessons, rules: [...S.rules], overrides: [...S.overrides],
+    lessons: S.lessons, rules: [...S.rules], autoRules: [...S.autoRules], overrides: [...S.overrides],
     settings: S.settings, fetches: S.fetches, loadedAt: S.loadedAt,
   }));
 }
@@ -152,7 +154,7 @@ function loadCache() {
   try {
     const c = JSON.parse(localStorage.getItem(CACHE_KEY));
     if (!c) return;
-    Object.assign(S, { lessons: c.lessons.filter((x) => x.type !== "ПрС"), rules: new Map(c.rules), overrides: new Map(c.overrides), settings: c.settings, fetches: c.fetches, loadedAt: c.loadedAt, loaded: true });
+    Object.assign(S, { lessons: c.lessons.filter((x) => x.type !== "ПрС"), rules: new Map(c.rules), autoRules: new Set(c.autoRules ?? []), overrides: new Map(c.overrides), settings: c.settings, fetches: c.fetches, loadedAt: c.loadedAt, loaded: true });
   } catch { /* битий кеш ігноруємо */ }
 }
 
@@ -161,7 +163,7 @@ async function loadData() {
   try {
     const [l, r, o, s, f, dsr] = await Promise.all([
       sb.from("lessons").select("*").gte("date", from).lte("date", to).is("removed_at", null).order("date").order("pair"),
-      sb.from("attendance_rules").select("rule_key,attend"),
+      sb.from("attendance_rules").select("rule_key,attend,auto"),
       sb.from("attendance_overrides").select("lesson_id,attend").gte("lesson_id", from).lte("lesson_id", to + "~"),
       sb.from("user_settings").select("*").maybeSingle(),
       sb.from("timetable_fetches").select("*").gte("week_start", from).order("fetched_at", { ascending: false }).limit(40),
@@ -172,6 +174,7 @@ async function loadData() {
     if (err) throw err;
     S.lessons = l.data.filter((x) => x.type !== "ПрС");
     S.rules = new Map(r.data.map((x) => [x.rule_key, x.attend]));
+    S.autoRules = new Set(r.data.filter((x) => x.auto).map((x) => x.rule_key));
     S.overrides = new Map(o.data.map((x) => [x.lesson_id, x.attend]));
     if (s.data) S.settings = s.data;
     else await sb.from("user_settings").upsert({ subgroup: 1 });
@@ -183,6 +186,7 @@ async function loadData() {
     S.offline = true;
     console.warn("loadData", e);
   }
+  if (!S.offline) await autoFillRules();
   const first = !S.loaded;
   S.loaded = true;
   if (!T.cfgLoaded && !S.offline) loadTransitConfig().then(() => S.tab === "today" && render({ keepScroll: true })).catch(() => {});
@@ -313,7 +317,7 @@ const DOW_SHORT = ["", "пн", "вт", "ср", "чт", "пт", "сб", "нд"];
 const todayDow = () => ((isoToDate(kyivToday()).getUTCDay() + 6) % 7) + 1;
 
 function ruleState(l) {
-  if (S.rules.has(l.rule_key)) return { attend: S.rules.get(l.rule_key), isNew: false, shown: S.rules.get(l.rule_key) };
+  if (S.rules.has(l.rule_key)) return { attend: S.rules.get(l.rule_key), isNew: S.autoRules.has(l.rule_key), shown: S.rules.get(l.rule_key) };
   const suggest = suggestFor(l);
   return { attend: null, isNew: true, suggest, shown: suggest === true };
 }
@@ -343,15 +347,21 @@ function renderLessonRow(l, showTime) {
   </div>`;
 }
 
-async function confirmAll() {
-  const fresh = weekTemplate().filter((l) => ruleState(l).isNew);
-  const rows = [...new Map(fresh.map((l) => [l.rule_key, { rule_key: l.rule_key, attend: ruleState(l).shown, updated_at: new Date().toISOString() }])).values()];
-  for (const r of rows) S.rules.set(r.rule_key, r.attend);
+// Нові заняття одразу зберігаємо в показаному положенні (за підгрупою): підтверджувати нічого не треба.
+async function autoFillRules() {
+  const fresh = weekTemplate().filter((l) => !S.rules.has(l.rule_key));
+  if (!fresh.length) return;
+  const rows = [...new Map(fresh.map((l) => [l.rule_key, { rule_key: l.rule_key, attend: suggestFor(l) === true, auto: true, updated_at: new Date().toISOString() }])).values()];
+  for (const r of rows) { S.rules.set(r.rule_key, r.attend); S.autoRules.add(r.rule_key); }
+  saveCache();
+  const { error } = await sb.from("attendance_rules").upsert(rows, { onConflict: "user_id,rule_key", ignoreDuplicates: true });
+  if (error) console.warn("autoFillRules", error);
+}
+async function clearAutoMarks() {
+  S.autoRules.clear();
   saveCache();
   render({ keepScroll: true });
-  const { error } = await sb.from("attendance_rules").upsert(rows);
-  if (error) { for (const r of rows) S.rules.delete(r.rule_key); saveCache(); render({ keepScroll: true }); toast("Не вдалося зберегти"); }
-  else toast("Розклад закріплено", true);
+  await sb.from("attendance_rules").update({ auto: false }).eq("auto", true);
 }
 
 function renderDay(dow, ls) {
@@ -384,12 +394,11 @@ function renderWeek() {
   const empty = `<div class="empty">${icon("calendarOff")}<b>Розклад ще не опубліковано</b>
     <p>Сайт деканату поки нічого не віддає.</p></div>`;
   return `<p class="eyebrow">Постійний розклад · ФЕС-31с</p>
-    <h1>Тиждень${newCount ? `<span class="count-badge" title="не вибрано">${newCount}</span>` : ""}</h1>
+    <h1>Тиждень</h1>
     <div class="toolbar">
-      <p class="note" style="margin:0;flex:1">${newCount ? "Перемикачі вже стоять за твоєю підгрупою. Виправ, що треба, і підтверди." : "Вибір діє щотижня. Змінити можна будь-коли."}</p>
+      <p class="note" style="margin:0;flex:1">${newCount ? `Нові заняття (з крапкою) виставлено за твоєю підгрупою — виправ, якщо треба. <button class="link" data-action="clear-auto">Усе вірно</button>` : "Вибір діє щотижня. Змінити можна будь-коли."}</p>
       ${refreshBtn()}
     </div>
-    ${newCount ? `<button class="btn confirm" data-action="confirm-all">${icon("check")}Підтвердити вибір · ${newCount}</button>` : ""}
     ${statusLine(mondayOf(kyivToday()))}
     ${lessons.length ? `<nav class="days">${strip}</nav><div class="week-days">${[...byDow].sort((x, y) => x[0] - y[0]).map(([d, ls]) => renderDay(d, ls)).join("")}</div>` : empty}`;
 }
@@ -429,7 +438,7 @@ function renderToday() {
   const head = `<p class="eyebrow">${F.full.format(isoToDate(today))}</p><h1>Сьогодні</h1>`;
   const nudge = newCount ? `<a class="tile solid" href="#week" style="margin-top:12px">
       <div class="badge">${icon("info")}</div>
-      <div><b>${newCount} ${plural(newCount, "нове заняття", "нові заняття", "нових занять")}</b><span>Познач, на які ходиш</span></div>
+      <div><b>${newCount} ${plural(newCount, "нове заняття", "нові заняття", "нових занять")}</b><span>Виставлено за підгрупою — глянь, чи все вірно</span></div>
       <span class="go">${icon("chevron")}</span></a>` : "";
   if (!n) {
     return `${head}${nudge}<div class="empty">${icon("sun")}<b>Найближчих пар немає</b>
@@ -973,7 +982,7 @@ document.addEventListener("click", async (e) => {
   if (act === "toggle") {
     const l = byId(t.dataset.id);
     await setAttendance(l, !ruleState(l).shown, "rule");
-  } else if (act === "confirm-all") confirmAll();
+  } else if (act === "clear-auto") clearAutoMarks();
   else if (act === "sheet-pick") {
     const { l, attend } = openSheet.ctx;
     closeSheet();

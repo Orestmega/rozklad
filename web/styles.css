@@ -342,9 +342,6 @@ a.tile:active { transform: scale(0.98); }
 .map-all .ic { width: 18px; height: 18px; }
 .busm.other .bus-dot { font-size: 11px; min-width: 34px; height: 22px; box-shadow: 0 0 0 1.5px #fff, 0 2px 6px rgba(0, 0, 0, 0.25); }
 
-.row.is-new .switch { box-shadow: 0 0 0 2px color-mix(in srgb, var(--signal) 35%, transparent); }
-.row.off.is-new { opacity: 0.6; }
-.btn.confirm { margin-top: 14px; animation: rise var(--t2) var(--spring); }
 
 /* ================= Широкий екран: без порожнього зазору ================= */
 @media (min-width: 900px) {
