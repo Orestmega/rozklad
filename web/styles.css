@@ -98,7 +98,6 @@ h2 { font: 700 20px/1.2 var(--font-d); letter-spacing: -0.02em; margin: 34px 0 1
   .tabbar .ind { border-radius: 14px; }
   .tabbar a { flex-direction: row; justify-content: flex-start; gap: 12px; height: 46px; padding: 0 14px; font-size: 15px; border-radius: 14px; }
   .tabbar .ic { width: 22px; height: 22px; }
-  .view { margin-left: max(252px, calc(50vw - 320px + 116px)); margin-right: auto; padding-bottom: 60px; }
 }
 
 /* ================= Кнопки й поля ================= */
@@ -195,9 +194,9 @@ a.tile:active { transform: scale(0.98); }
 .status i { width: 6px; height: 6px; border-radius: 50%; background: #34c759; }
 .status i.off { background: var(--signal); }
 .days { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; margin-top: 18px; }
-.days a { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 0 10px; border-radius: 18px; text-decoration: none; color: var(--muted); font-size: 12px; font-weight: 600; background: var(--surface); box-shadow: var(--shadow); transition: transform var(--t1) var(--ease); }
+.days a { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 12px 0 11px; border-radius: 18px; text-decoration: none; color: var(--muted); font-size: 12px; font-weight: 600; background: var(--surface); box-shadow: var(--shadow); transition: transform var(--t1) var(--ease); }
 .days a:active { transform: scale(0.92); }
-.days a b { font: 800 22px/1.05 var(--font-d); letter-spacing: -0.02em; color: var(--ink); font-variant-numeric: tabular-nums; }
+.days a b { font: 600 15px/1.2 var(--font); letter-spacing: 0.01em; color: var(--ink); }
 .days a i { display: flex; height: 4px; }
 .days a i::before { content: ""; width: calc(var(--c, 0) * 6px - 2px); max-width: 28px; height: 4px; border-radius: 2px; background: repeating-linear-gradient(90deg, var(--accent) 0 4px, transparent 4px 6px); }
 .days a.today { background: linear-gradient(150deg, var(--hero-a), var(--hero-b)); color: color-mix(in srgb, var(--hero-ink) 70%, transparent); box-shadow: none; }
@@ -222,8 +221,6 @@ a.tile:active { transform: scale(0.98); }
 .switch[aria-checked="true"] { background: var(--accent); }
 .switch[aria-checked="true"]::after { transform: translateX(20px); background: var(--accent-ink); }
 .switch[aria-checked="true"]:active::after { transform: translateX(14px); }
-.switch[aria-checked="mixed"] { background: transparent; box-shadow: inset 0 0 0 1.5px var(--faint); }
-.switch[aria-checked="mixed"]::after { transform: translateX(10px); background: var(--faint); box-shadow: none; }
 
 /* ================= Скелетони ================= */
 .sk { background: linear-gradient(100deg, var(--surface) 30%, var(--surface-2) 50%, var(--surface) 70%) 0 0 / 300% 100%; animation: shimmer 1.4s linear infinite; border-radius: 12px; }
@@ -346,3 +343,16 @@ a.tile:active { transform: scale(0.98); }
 .map-all[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
 .map-all .ic { width: 18px; height: 18px; }
 .busm.other .bus-dot { font-size: 11px; min-width: 34px; height: 22px; box-shadow: 0 0 0 1.5px #fff, 0 2px 6px rgba(0, 0, 0, 0.25); }
+
+.row.is-new .switch { box-shadow: 0 0 0 2px color-mix(in srgb, var(--signal) 35%, transparent); }
+.row.off.is-new { opacity: 0.6; }
+.btn.confirm { margin-top: 14px; animation: rise var(--t2) var(--spring); }
+
+/* ================= Широкий екран: без порожнього зазору ================= */
+@media (min-width: 900px) {
+  .view { max-width: 900px; margin-left: calc(232px + max(0px, (100vw - 232px - 900px) / 2)); margin-right: 0; padding: calc(var(--safe-top) + 32px) 40px 64px; }
+}
+@media (min-width: 1280px) {
+  .view.week-view { max-width: 1180px; margin-left: calc(232px + max(0px, (100vw - 232px - 1180px) / 2)); }
+  .week-days { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 28px; align-items: start; }
+}

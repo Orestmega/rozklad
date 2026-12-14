@@ -221,6 +221,7 @@ function render({ keepScroll = false, animate = false, force = false } = {}) {
     if (S.tab === "map" && T.view && !force) { updateMapPanel(); return; }
     const page = S.loaded ? { today: renderToday, week: renderWeek, map: renderMap, settings: renderSettings }[S.tab] : renderSkeleton;
     view.innerHTML = page();
+    view.classList.toggle("week-view", S.tab === "week");
     if (S.tab === "map" && S.loaded) mountMap();
   }
   if (animate) { view.classList.remove("enter"); void view.offsetWidth; view.classList.add("enter"); }
@@ -308,8 +309,9 @@ const DOW_SHORT = ["", "пн", "вт", "ср", "чт", "пт", "сб", "нд"];
 const todayDow = () => ((isoToDate(kyivToday()).getUTCDay() + 6) % 7) + 1;
 
 function ruleState(l) {
-  if (S.rules.has(l.rule_key)) return { attend: S.rules.get(l.rule_key), isNew: false };
-  return { attend: null, isNew: true, suggest: suggestFor(l) };
+  if (S.rules.has(l.rule_key)) return { attend: S.rules.get(l.rule_key), isNew: false, shown: S.rules.get(l.rule_key) };
+  const suggest = suggestFor(l);
+  return { attend: null, isNew: true, suggest, shown: suggest === true };
 }
 const ruleAttends = (l) => ruleState(l).attend === true;
 
@@ -326,19 +328,26 @@ function weekTemplate() {
 function renderLessonRow(l, showTime) {
   const a = ruleState(l);
   const meta = [l.type, l.room, subgroupLabel(l.subgroup)].filter(Boolean).map(esc).join(" · ");
-  const hint = a.suggest === true ? "Схоже, це твоє заняття" : a.suggest === false ? "Схоже, це інша підгрупа" : "Ходиш на це заняття?";
-  return `<div class="row ${a.attend === false ? "off" : ""}">
+  return `<div class="row ${a.shown ? "" : "off"} ${a.isNew ? "is-new" : ""}">
     <div class="t">${showTime ? `${hm(l.start_time)}<small>${hm(l.end_time)}</small>` : ""}</div>
     <div>
-      <div class="s">${a.isNew ? '<span class="newdot" title="нове"></span>' : subjectIcon(l.subject)}<span>${esc(l.subject)}</span></div>
+      <div class="s">${a.isNew ? '<span class="newdot" title="ще не підтверджено"></span>' : subjectIcon(l.subject)}<span>${esc(l.subject)}</span></div>
       <div class="m">${meta}</div>
       ${l.teacher ? `<div class="teacher">${esc(l.teacher)}</div>` : ""}
     </div>
-    <button class="switch" role="switch" aria-checked="${a.attend === null ? "mixed" : a.attend}" aria-label="Ходжу" data-action="toggle" data-id="${esc(l.id)}"></button>
-    ${a.isNew ? `<div class="ask"><span class="hint">${hint}</span>
-      <button class="pill solid" data-action="ask" data-id="${esc(l.id)}" data-v="1">${icon("check")}Ходжу</button>
-      <button class="pill" data-action="ask" data-id="${esc(l.id)}" data-v="0">Не ходжу</button></div>` : ""}
+    <button class="switch" role="switch" aria-checked="${a.shown}" aria-label="Ходжу" data-action="toggle" data-id="${esc(l.id)}"></button>
   </div>`;
+}
+
+async function confirmAll() {
+  const fresh = weekTemplate().filter((l) => ruleState(l).isNew);
+  const rows = [...new Map(fresh.map((l) => [l.rule_key, { rule_key: l.rule_key, attend: ruleState(l).shown, updated_at: new Date().toISOString() }])).values()];
+  for (const r of rows) S.rules.set(r.rule_key, r.attend);
+  saveCache();
+  render({ keepScroll: true });
+  const { error } = await sb.from("attendance_rules").upsert(rows);
+  if (error) { for (const r of rows) S.rules.delete(r.rule_key); saveCache(); render({ keepScroll: true }); toast("Не вдалося зберегти"); }
+  else toast("Розклад закріплено", true);
 }
 
 function renderDay(dow, ls) {
@@ -373,11 +382,12 @@ function renderWeek() {
   return `<p class="eyebrow">Постійний розклад · ФЕС-31с</p>
     <h1>Тиждень${newCount ? `<span class="count-badge" title="не вибрано">${newCount}</span>` : ""}</h1>
     <div class="toolbar">
-      <p class="note" style="margin:0;flex:1">${newCount ? "Познач один раз, на які пари ходиш. Змінити можна будь-коли." : "Вибір діє щотижня. Змінити можна будь-коли."}</p>
+      <p class="note" style="margin:0;flex:1">${newCount ? "Перемикачі вже стоять за твоєю підгрупою. Виправ, що треба, і підтверди." : "Вибір діє щотижня. Змінити можна будь-коли."}</p>
       ${refreshBtn()}
     </div>
+    ${newCount ? `<button class="btn confirm" data-action="confirm-all">${icon("check")}Підтвердити вибір · ${newCount}</button>` : ""}
     ${statusLine(mondayOf(kyivToday()))}
-    ${lessons.length ? `<nav class="days">${strip}</nav>${[...byDow].sort((x, y) => x[0] - y[0]).map(([d, ls]) => renderDay(d, ls)).join("")}` : empty}`;
+    ${lessons.length ? `<nav class="days">${strip}</nav><div class="week-days">${[...byDow].sort((x, y) => x[0] - y[0]).map(([d, ls]) => renderDay(d, ls)).join("")}</div>` : empty}`;
 }
 
 function nextLesson() {
@@ -810,9 +820,8 @@ document.addEventListener("click", async (e) => {
   const act = t.dataset.action;
   if (act === "toggle") {
     const l = byId(t.dataset.id);
-    const a = ruleState(l);
-    await setAttendance(l, a.attend === null ? (a.suggest ?? true) : !a.attend, "rule");
-  } else if (act === "ask") await setAttendance(byId(t.dataset.id), t.dataset.v === "1", "rule");
+    await setAttendance(l, !ruleState(l).shown, "rule");
+  } else if (act === "confirm-all") confirmAll();
   else if (act === "sheet-pick") {
     const { l, attend } = openSheet.ctx;
     closeSheet();
