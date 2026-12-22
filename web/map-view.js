@@ -118,7 +118,7 @@ function board(o) {
     <header><p><b>${esc(stopName(o.board_stop_id))}</b>${o.alight_stop_id ? `${icon("arrow")}${esc(stopName(o.alight_stop_id))}` : "<span>далі сам</span>"}</p>
       <button class="round small" data-action="opt-edit" data-id="${o.id}" aria-label="Змінити маршрут">${icon("edit")}</button></header>
     ${rows.map(({ routeId, list: [a, b] }) => `<div class="bus-row" data-key="${esc(routeId)}"><span class="no" style="--c:${colorOf(routeId)}">${esc(shortNo(routeId))}</span>
-      ${!T.live ? '<span class="sk sk-text"></span>' : a ? `<p><b class="${a.live ? "live" : ""}">${a.dep - now < 45000 ? "зараз" : `${Math.round((a.dep - now) / 60000)} хв`}</b>${clock(a.dep)}</p>${b ? `<em>далі ${clock(b.dep)}</em>` : ""}` : "<p>найближчим часом немає</p>"}</div>`).join("")}
+      ${!T.live ? '<span class="sk sk-text"></span>' : a ? `<p><b class="${a.live ? "live" : ""}">${a.dep - now < 45000 ? "зараз" : `${Math.round((a.dep - now) / 60000)} хв`}</b>${clock(a.dep)}${a.live ? "" : ", за розкладом"}</p>${b ? `<em>далі ${clock(b.dep)}</em>` : ""}` : "<p>найближчим часом немає</p>"}</div>`).join("")}
   </section>`;
 }
 

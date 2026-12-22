@@ -201,11 +201,12 @@ export class MapView {
     const best = (spots, limit = Infinity) => {
       let win = null;
       for (const [side, r] of Object.entries(spots)) {
-        const cost = taken.reduce((n, t) => n + over(r, t) * 3, 0) + way.filter((q) => q.x > r[0] - 3 && q.x < r[2] + 3 && q.y > r[1] - 3 && q.y < r[3] + 3).length * 90
+        const hard = taken.reduce((n, t) => n + over(r, t) * 3, 0);
+        const cost = hard + way.filter((q) => q.x > r[0] - 3 && q.x < r[2] + 3 && q.y > r[1] - 3 && q.y < r[3] + 3).length * 90
           + (Math.max(0, 14 - r[0]) + Math.max(0, r[2] - size.x + 14)) * 25;      // не за край екрана
-        if (!win || cost < win.cost - 20) win = { side, r, cost };
+        if (!win || cost < win.cost - 20) win = { side, r, cost, hard };
       }
-      if (win.cost > limit) return "none";
+      if (win.hard > limit) return "none";   // чужий підпис важливіший за номер далекого автобуса
       taken.push(win.r);
       return win.side;
     };
@@ -218,7 +219,7 @@ export class MapView {
       const q = px(b.p), a = (b.h * Math.PI) / 180, el = b.el.querySelector(".tag");
       const up = (Math.abs(Math.cos(a)) * 24 + Math.abs(Math.sin(a)) * 10) * vz + 5, w = el.offsetWidth, h = 22;
       b.el.style.setProperty("--up", `${up.toFixed(0)}px`);
-      el.dataset.side = best({ top: [q.x - w / 2, q.y - up - h, q.x + w / 2, q.y - up], bottom: [q.x - w / 2, q.y + up, q.x + w / 2, q.y + up + h] }, b.hot ? Infinity : 700);
+      el.dataset.side = best({ top: [q.x - w / 2, q.y - up - h, q.x + w / 2, q.y - up], bottom: [q.x - w / 2, q.y + up, q.x + w / 2, q.y + up + h] }, b.hot ? Infinity : 500);
     }
   }
 
