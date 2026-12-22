@@ -1,5 +1,5 @@
 // Спільне для всіх екранів: клієнт бази, стан, дати, тема, сповіщення-плашки.
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2.120.0";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.120.0/es2022/supabase-js.bundle.mjs"; // одним файлом
 import { CONFIG } from "./config.js";
 import { kyivToday, mondayOf, addDays } from "./lib/timetable.js";
 import { icon } from "./lib/icons.js";
@@ -9,6 +9,15 @@ export { CONFIG, kyivToday, mondayOf, addDays, icon };
 export const sb = createClient(CONFIG.supabaseUrl, CONFIG.supabaseKey, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false },
 });
+
+/** Вхід, збережений на пристрої: видно одразу, без мережі, навіть коли ключ уже час оновити. */
+const AUTH_KEY = `sb-${new URL(CONFIG.supabaseUrl).hostname.split(".")[0]}-auth-token`;
+export function savedSession() {
+  try {
+    const s = JSON.parse(localStorage.getItem(AUTH_KEY));
+    return s?.refresh_token ? s : null;
+  } catch { return null; }
+}
 
 export const S = {
   session: null,

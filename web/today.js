@@ -4,12 +4,12 @@ import { subjectIcon } from "./lib/icons.js";
 import { typeName, stopShort } from "./lib/week.js";
 import { routeNo } from "./lib/vehicles.js";
 import { currentTrip, phase, inTime } from "./lib/trip.js";
-import { meetSvg, meetKey, updateMeet, idleSvg } from "./meet.js";
+import { meetSvg, meetKey, updateMeet, idleSvg, ghostSvg } from "./meet.js";
 import { template, attends, freshLessons, lessonItem, hop, onDecide } from "./lessons.js";
 import { T, colorOf } from "./transit.js";
 
 // ---------- Коли виходити ----------
-const PL = { data: null, busy: false, saved: null, poll: null, tick: null };
+const PL = { data: null, busy: false, failed: false, saved: null, poll: null, tick: null };
 const TRIP_KEY = "rozklad-trip";
 try { PL.saved = JSON.parse(localStorage.getItem(TRIP_KEY)); } catch { /* немає збереженої поїздки */ }
 
@@ -29,7 +29,8 @@ export async function loadPlan() {
   PL.busy = true;
   const { data, error } = await sb.functions.invoke("plan", { method: "GET" });
   PL.busy = false;
-  if (!error && data && !data.error) {
+  PL.failed = !!error || !data || !!data.error;
+  if (!PL.failed) {
     PL.data = data;
     const t = trip();
     if (t) keep(t); else if (PL.saved && Date.now() >= PL.saved.arrive) keep(null);
@@ -55,7 +56,7 @@ export function watchToday(on) {
 }
 
 export function move() {
-  const svg = $(".meet:not(.idle)"), t = trip();
+  const svg = $(".leave:not(.ghost) .meet"), t = trip();
   if (svg && t) updateMeet(svg, t, Date.now(), colorOf(t.routeId));
 }
 
@@ -82,11 +83,17 @@ function busRow(b, need) {
     <p><b>${clock(b.dep)}</b> вийти о ${clock(b.leave)}</p><em class="${ok ? "" : "warn"}">${ok ? `запас ${b.marginMin} хв` : `пізно на ${-b.marginMin} хв`}</em></div>`;
 }
 
+const ghostLeave = () => `<section class="leave ghost" data-key="leave-sk" aria-hidden="true"><p class="sk sk-text"></p><p class="sk sk-time"></p><div class="scene">${ghostSvg()}</div></section>`;
+
+/** Перший запуск, розкладу на пристрої ще немає. */
+export const ghostToday = () => `<div class="duo"><section class="hero ghost" aria-hidden="true"><p class="sk sk-text"></p><p class="sk sk-time"></p><p class="sk sk-text"></p>
+  <ol class="dayline" style="--n:3;--i:0">${[0, 1, 2].map((k) => `<li style="--k:${k}"><i></i></li>`).join("")}</ol></section>${ghostLeave()}</div>`;
+
 const fix = (title, sub) => `<a class="hint" href="#map" data-key="leave">${icon("alert")}<span><b>${title}</b>${sub}</span>${icon("chevron")}</a>`;
 
 function leaveCard() {
   const d = PL.data, t = trip(), now = Date.now();
-  if (!d && !t) return `<div class="sk sk-leave" data-key="leave-sk"></div>`;
+  if (!d && !t) return PL.failed || !navigator.onLine ? `<div class="hint" data-key="leave">${icon("alert")}<span><b>Немає звʼязку</b>Порахую, коли виходити, щойно зʼявиться мережа</span></div>` : ghostLeave();
   const target = d?.target, p = d?.plan;
   if (!t) {
     if (!target) return "";

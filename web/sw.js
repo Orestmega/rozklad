@@ -1,37 +1,55 @@
-// Оболонка застосунку офлайн. Спершу мережа (щоб оновлення приходили одразу), без мережі — кеш.
-const CACHE = "rozklad-shell-v4";
-const SHELL = ["./", "index.html", "manifest.webmanifest", "icons/icon-192.png", "icons/apple-touch-icon.png"]; // стилі й скрипти додає збірка
+// Оболонка застосунку: відкривається миттєво й без звʼязку. Кожна збірка — окремий комплект у кеші: він або цілий,
+// або його немає, тож файли різних збірок на екрані не змішуються. Перехід на нову збірку — в update.js.
+const CACHE = "rozklad-dev";
+const FILES = [["./"]];   // [адреса, відбиток], сторінка остання — справжній перелік пише scripts/build-web.mjs
+const LIBS = [];          // бібліотеки: версія в адресі, тож зі старого комплекту беремо готові
+const ROOT = new URL("./", location.href).pathname;
+const sets = async () => (await caches.keys()).filter((k) => k.startsWith("rozklad-"));   // у порядку появи; решта — чужі сайти
+
+/** Файл саме цієї збірки. Щойно завантажений беремо з памʼяті браузера, а якщо там не той — ще раз із мережі. */
+async function load(u, integrity) {
+  for (const cache of [u === "./" ? "no-cache" : "default", "reload"]) {
+    const r = await fetch(u, { integrity, cache }).catch(() => null);
+    if (r?.ok) return r;
+  }
+  throw new Error(`не завантажилось: ${u}`);
+}
 
 self.addEventListener("install", (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: "reload" })))).then(() => self.skipWaiting()));
-});
-self.addEventListener("activate", (e) => {
-  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
-    .then(() => self.clients.claim()));
-});
-self.addEventListener("fetch", (e) => {
-  const url = new URL(e.request.url);
-  if (e.request.method !== "GET") return;
-  const sameOrigin = url.origin === location.origin;
-  const isLib = url.hostname === "esm.sh" || (url.hostname === "unpkg.com" && url.pathname.startsWith("/leaflet@"));
-  if (!sameOrigin && !isLib) return; // Supabase API і тайли карти — завжди мережа
-  e.respondWith((async () => {
-    const cache = await caches.open(CACHE);
-    if (isLib) { // бібліотеки з фіксованою версією: спершу кеш
-      const hit = await cache.match(e.request);
-      if (hit) return hit;
-      const res = await fetch(e.request);
-      if (res.ok) cache.put(e.request, res.clone());
-      return res;
-    }
-    try {
-      const res = await fetch(e.request, { cache: "no-cache" }); // оминаємо 10-хвилинний HTTP-кеш Pages
-      if (res.ok) cache.put(e.request, res.clone());
-      return res;
-    } catch {
-      return (await cache.match(e.request, { ignoreSearch: true })) ?? (await cache.match("index.html"));
-    }
+  self.skipWaiting();
+  e.waitUntil((async () => {
+    // Що не змінилося (бібліотеки, іконки), беремо зі старого комплекту. Кладемо, лише коли є все; сторінка — остання.
+    const all = await Promise.all([...LIBS.map((u) => [u]), ...FILES].map(async ([u, integrity]) => [u, (u !== "./" && (await caches.match(u))) || (await load(u, integrity))]));
+    await caches.delete(CACHE);                      // повернулися до колишньої збірки: хай знову стане найновішою
+    const c = await caches.open(CACHE);
+    for (const [u, r] of all) await c.put(u, r);
   })());
+});
+// Новіші комплекти не чіпаємо: їх уже міг скласти наступник. Попередній лишаємо: на ньому ще може працювати відкрита сторінка.
+self.addEventListener("activate", (e) => {
+  e.waitUntil((async () => {
+    const all = await sets();
+    await Promise.all(all.slice(0, Math.max(0, all.indexOf(CACHE) - 1)).map((k) => caches.delete(k)));
+    await self.clients.claim();
+  })());
+});
+
+/** Сторінка найновішого цілого комплекту. */
+async function shell() {
+  for (const cacheName of (await sets()).reverse()) {
+    const hit = await caches.match("./", { cacheName });
+    if (hit) return hit;
+  }
+}
+
+self.addEventListener("fetch", (e) => {
+  const { request } = e, url = new URL(request.url), own = url.origin === location.origin;
+  if (request.method !== "GET" || request.cache === "no-store") return;   // no-store: застосунок питає, чи є нова збірка
+  if (request.mode === "navigate") {
+    if (own && (url.pathname === ROOT || url.pathname === `${ROOT}index.html`)) e.respondWith(shell().then((hit) => hit ?? fetch(request)));
+  } else if (own || LIBS.includes(url.href)) {                             // база й плитки карти — завжди мережа
+    e.respondWith(caches.match(request).then((hit) => hit ?? fetch(request)));
+  }
 });
 
 // ---------- Push-сповіщення ----------

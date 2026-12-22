@@ -5,7 +5,7 @@ import { Line, pickLine } from "./lib/geo.js";
 import { kyivToday, mondayOf, addDays } from "./lib/timetable.js";
 
 const q = new URLSearchParams(location.search);
-const scene = q.get("scene") || "day";
+const scene = q.get("scene") || "day", lag = Number(q.get("lag")) || 0;   // lag — повільна мережа, мс
 if (q.get("theme")) localStorage.setItem("rozklad-theme", q.get("theme"));
 for (const k of ["rozklad-cache-v2", "rozklad-trip", "rozklad-seen-new", "rozklad-lines-v1"]) localStorage.removeItem(k);
 
@@ -130,7 +130,7 @@ class Query {
     if (this.n) d = d.slice(this.n[0], this.n[1] + 1);
     return { data: structuredClone(this.one ? d[0] ?? null : d), error: null };
   }
-  then(ok) { return new Promise((r) => setTimeout(r, 60)).then(() => ok(this.run())); }
+  then(ok) { return new Promise((r) => setTimeout(r, 60 + lag)).then(() => ok(this.run())); }
 }
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -138,7 +138,7 @@ export function createClient() {
   return {
     from: (t) => new Query(t),
     rpc: async () => ({ data: true, error: null }),
-    functions: { invoke: async (n) => { await wait(250); return { data: n.startsWith("transit") ? fn.transit(n.includes("all=1")) : n === "plan" ? fn.plan() : { ok: true, results: [] }, error: null }; } },
+    functions: { invoke: async (n) => { await wait(250 + lag); return { data: n.startsWith("transit") ? fn.transit(n.includes("all=1")) : n === "plan" ? fn.plan() : { ok: true, results: [] }, error: null }; } },
     auth: {
       getSession: async () => ({ data: { session: scene === "login" ? null : { user: { email: "demo@example.com" } } } }),
       onAuthStateChange: () => {}, signOut: async () => {},

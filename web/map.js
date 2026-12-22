@@ -5,7 +5,7 @@ import { esc, icon, reduceMotion } from "./core.js";
 import { vehicleSvg } from "./lib/vehicles.js";
 import { metres } from "./lib/geo.js";
 
-const LEAFLET = "https://unpkg.com/leaflet@1.9.4/dist/";
+const LEAFLET = { js: "https://unpkg.com/leaflet@1.9.4/dist/leaflet-src.esm.js", css: "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" }; // їх зберігає й service worker
 const TILES = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
 const CORRIDOR = 640;       // метрів від маршруту до повного туману
 const CLEAR = 330;          // стільки біля маршруту видно повністю
@@ -17,10 +17,10 @@ async function loadLeaflet() {
   if (L) return L;
   if (!document.querySelector("link[data-leaflet]")) {
     const css = document.createElement("link");
-    css.rel = "stylesheet"; css.href = LEAFLET + "leaflet.css"; css.dataset.leaflet = "1";
+    css.rel = "stylesheet"; css.href = LEAFLET.css; css.dataset.leaflet = "1";
     document.head.append(css);
   }
-  L = await import(LEAFLET + "leaflet-src.esm.js");
+  L = await import(LEAFLET.js);
   return L;
 }
 
@@ -129,17 +129,19 @@ export class MapView {
 
   // ---------- Мій маршрут ----------
   /**
-   * lines: [{ color, line, board, alight, stops: [{ name, lat, lon, s }], main }] — board/alight у метрах уздовж лінії;
-   * boardStop, alightStop, home, building — точки { name, lat, lon }.
+   * lines: [{ line, board, alight, stops: [{ name, lat, lon, s }] }] — board/alight у метрах уздовж лінії;
+   * trips: [{ boardStop, alightStop, building, walkTo }] — дорога до кожного корпусу; home і решта — точки { name, lat, lon }.
    */
-  setScene({ lines, boardStop, alightStop, home, building, walkTo }) {
-    this.scene = { lines, boardStop, alightStop, home, building };
+  setScene({ lines, trips, home }) {
+    this.scene = { lines, trips, home };
     const g = this.layers.lines.clearLayers();
     const st = this.layers.stops.clearLayers();
     const pl = this.layers.places.clearLayers();
     const walks = [];
-    if (home && boardStop) walks.push(arc(home, boardStop));
-    if (alightStop && building) walks.push(arc(alightStop, building));
+    for (const t of trips) {
+      if (home && t.boardStop) walks.push(arc(home, t.boardStop));
+      if (t.alightStop && t.building) walks.push(arc(t.alightStop, t.building));
+    }
     const tails = lines.map((x) => x.line.slice(x.board - TAIL, x.board));
     const rides = lines.filter((x) => x.alight != null).map((x) => x.line.slice(x.board, x.alight));
     this.paths = [...tails, ...rides, ...walks];
@@ -164,13 +166,18 @@ export class MapView {
       L.circleMarker(ll(s), { className: "st", radius: 2.2, stroke: false, fillOpacity: 1 }).bindTooltip(esc(s.name), { direction: "top", offset: [0, -6] }).addTo(st);
     }
     const pin = (p, cls, html, z = 400) => L.marker(ll(p), { icon: L.divIcon({ className: "pin " + cls, html, iconSize: [0, 0] }), zIndexOffset: z, keyboard: false, interactive: false }).addTo(pl);
+    // Одна й та сама зупинка може бути в дорозі до різних корпусів: значок і підпис їй потрібні один раз.
+    const once = (key) => { const met = new Set(); return trips.filter((t) => t[key] && !met.has(t[key].stop_id) && met.add(t[key].stop_id)); };
+    const boards = once("boardStop"), alights = once("alightStop");
+    const near = home && boards.map((t) => t.boardStop).sort((a, b) => metres(ll(home), ll(a)) - metres(ll(home), ll(b)))[0];
     this.marks = [
-      home && { p: home, stop: boardStop, el: pin(home, "home", `<b>${icon("home")}</b>`, 300).getElement() },
-      building && { p: building, stop: alightStop, el: pin(building, "bld", `<b>${esc(building.code)}</b>`, 300).getElement() },
+      home && { p: home, stop: near, el: pin(home, "home", `<b>${icon("home")}</b>`, 300).getElement() },
+      ...trips.filter((t) => t.building).map((t) => ({ p: t.building, stop: t.alightStop, el: pin(t.building, "bld", `<b>${esc(t.building.code)}</b>`, 300).getElement() })),
     ].filter(Boolean);
-    const a = alightStop && pin(alightStop, "stop", `<i></i><span>${esc(alightStop.name)}</span>`);
-    const b = boardStop && pin(boardStop, "stop board", `<i></i><span>${esc(boardStop.name)}<small>${walkTo} хв пішки</small></span>`, 500);
-    this.labels = [b && { p: boardStop, el: b.getElement().querySelector("span") }, a && { p: alightStop, el: a.getElement().querySelector("span") }].filter(Boolean);
+    this.labels = [
+      ...boards.map((t) => ({ p: t.boardStop, el: pin(t.boardStop, "stop board", `<i></i><span>${esc(t.boardStop.name)}<small>${t.walkTo} хв пішки</small></span>`, 500).getElement().querySelector("span") })),
+      ...alights.map((t) => ({ p: t.alightStop, el: pin(t.alightStop, "stop", `<i></i><span>${esc(t.alightStop.name)}</span>`).getElement().querySelector("span") })),
+    ];
 
     this.tiles.redraw();
     this.#drawFog();
@@ -200,26 +207,31 @@ export class MapView {
     const way = this.dots.map(px), size = map.getSize();
     const best = (spots, limit = Infinity) => {
       let win = null;
-      for (const [side, r] of Object.entries(spots)) {
+      for (const r of spots) {
         const hard = taken.reduce((n, t) => n + over(r, t) * 3, 0);
         const cost = hard + way.filter((q) => q.x > r[0] - 3 && q.x < r[2] + 3 && q.y > r[1] - 3 && q.y < r[3] + 3).length * 90
-          + (Math.max(0, 14 - r[0]) + Math.max(0, r[2] - size.x + 14)) * 25;      // не за край екрана
-        if (!win || cost < win.cost - 20) win = { side, r, cost, hard };
+          + (Math.max(0, 14 - r[0]) + Math.max(0, r[2] - size.x + 14)) * 90       // не за край екрана
+          + (Math.max(0, size.y * 0.07 - r[1]) + Math.max(0, r[3] - size.y * 0.93)) * 40;   // і не в туман згори та знизу
+        if (!win || cost < win.cost - 20) win = { r, cost, hard };
       }
-      if (win.hard > limit) return "none";   // чужий підпис важливіший за номер далекого автобуса
+      if (win.hard > limit) return null;     // чужий підпис важливіший за номер далекого автобуса
       taken.push(win.r);
-      return win.side;
+      return win.r;
     };
     for (const { p, el } of this.labels) {
+      // Найкраще рівно згори, праворуч, ліворуч чи знизу; коли тісно — навскіс, починаючи від зупинки.
       const q = px(ll(p)), w = el.offsetWidth, h = el.offsetHeight, g = 15;
-      el.dataset.side = best({ top: [q.x - w / 2, q.y - g - h, q.x + w / 2, q.y - g], right: [q.x + g, q.y - h / 2, q.x + g + w, q.y + h / 2], left: [q.x - g - w, q.y - h / 2, q.x - g, q.y + h / 2], bottom: [q.x - w / 2, q.y + g, q.x + w / 2, q.y + g + h] });
+      const spots = [[-w / 2, -g - h], [g, -h / 2], [-g - w, -h / 2], [-w / 2, g], [2, -g - h], [-2 - w, -g - h], [2, g], [-2 - w, g], [g, -h], [g, 0], [-g - w, -h], [-g - w, 0]];
+      const r = best(spots.map(([x, y]) => [q.x + x, q.y + y, q.x + x + w, q.y + y + h]));
+      el.style.translate = `${(r[0] - q.x).toFixed(0)}px ${(r[1] - q.y).toFixed(0)}px`;
     }
     const vz = parseFloat(this.el.style.getPropertyValue("--vz")) || 1;
     for (const b of [...this.buses.values()].sort((x, y) => y.hot - x.hot)) {
       const q = px(b.p), a = (b.h * Math.PI) / 180, el = b.el.querySelector(".tag");
       const up = (Math.abs(Math.cos(a)) * 24 + Math.abs(Math.sin(a)) * 10) * vz + 5, w = el.offsetWidth, h = 22;
       b.el.style.setProperty("--up", `${up.toFixed(0)}px`);
-      el.dataset.side = best({ top: [q.x - w / 2, q.y - up - h, q.x + w / 2, q.y - up], bottom: [q.x - w / 2, q.y + up, q.x + w / 2, q.y + up + h] }, b.hot ? Infinity : 500);
+      const r = best([[q.x - w / 2, q.y - up - h, q.x + w / 2, q.y - up], [q.x - w / 2, q.y + up, q.x + w / 2, q.y + up + h]], b.hot ? Infinity : 500);
+      el.dataset.side = !r ? "none" : r[1] < q.y ? "top" : "bottom";
     }
   }
 
@@ -230,7 +242,7 @@ export class MapView {
     const map = this.map;
     map.setMaxBounds(null);
     map.setMinZoom(0);
-    const pts = [s.home, s.building, s.boardStop, s.alightStop, ...near].filter(Boolean).map(ll);
+    const pts = [s.home, ...s.trips.flatMap((t) => [t.building, t.boardStop, t.alightStop]), ...near].filter(Boolean).map(ll);
     for (const x of s.lines) if (x.alight != null) pts.push(...x.line.slice(x.board, x.alight));
     if (!pts.length) return;
     const opt = { paddingTopLeft: [40, 52], paddingBottomRight: [40, 40], maxZoom: 15.5 };

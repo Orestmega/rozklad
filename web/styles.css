@@ -345,10 +345,7 @@ a.more .ic { transform: none; }
 .map .pin.stop i { position: absolute; left: -8px; top: -8px; width: 16px; height: 16px; border-radius: 50%; background: var(--card); border: 4px solid var(--accent); }
 .map .pin.board i { left: -10px; top: -10px; width: 20px; height: 20px; border-width: 5px; }
 .map .pin.board i::after { content: ""; position: absolute; inset: -5px; border-radius: 50%; border: 2px solid var(--accent); animation: ripple 2.6s var(--ease) infinite; }
-.map .pin.stop span { position: absolute; left: 0; bottom: 15px; transform: translateX(-50%); padding: 4px 11px; border-radius: var(--r3); background: var(--card); color: var(--ink); font-size: var(--f1); font-weight: 600; line-height: 1.3; white-space: nowrap; text-align: center; box-shadow: 0 3px 12px rgba(5, 20, 40, 0.18); }
-.map .pin.stop span[data-side="bottom"] { bottom: auto; top: 15px; }
-.map .pin.stop span[data-side="right"] { left: 15px; bottom: auto; top: 0; transform: translateY(-50%); }
-.map .pin.stop span[data-side="left"] { left: auto; right: 15px; bottom: auto; top: 0; transform: translateY(-50%); }
+.map .pin.stop span { position: absolute; left: 0; top: 0; padding: 4px 11px; border-radius: var(--r3); background: var(--card); color: var(--ink); font-size: var(--f1); font-weight: 600; line-height: 1.3; white-space: nowrap; text-align: center; box-shadow: 0 3px 12px rgba(5, 20, 40, 0.18); }
 .map .pin.stop small { display: inline; margin-left: 6px; font-size: var(--f1); font-weight: 500; }
 .map .pin.me i { position: absolute; left: -8px; top: -8px; width: 16px; height: 16px; border-radius: 50%; background: #2f6fed; border: 3px solid #fff; box-shadow: 0 2px 8px rgba(5, 20, 40, 0.35); }
 .map .pin.me i::after { content: ""; position: absolute; inset: -3px; border-radius: 50%; border: 2px solid #2f6fed; animation: ripple 2.2s ease-out infinite; }
@@ -373,6 +370,10 @@ a.more .ic { transform: none; }
 .map .bus.bye { opacity: 0; }
 @keyframes pop { from { opacity: 0; } }
 
+.map-wait { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; transition: opacity 0.5s var(--ease); }
+.map-wait .ln { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.map.on ~ .map-wait { opacity: 0; }
+.map.on ~ .map-wait * { animation: none; }
 .map-me { position: absolute; top: 8px; right: var(--side); z-index: 500; }
 .osm { position: absolute; right: var(--side); bottom: 0; z-index: 500; font-size: var(--f1); color: var(--mute); text-decoration: none; padding: 4px 0; }
 .pickbar { position: absolute; left: var(--side); right: var(--side); bottom: 22px; z-index: 600; display: flex; align-items: center; gap: 12px; padding: 6px 8px 6px 20px; border-radius: var(--r3); background: var(--ink); color: var(--bg); font-size: var(--f2); font-weight: 600; box-shadow: 0 10px 30px rgba(5, 20, 40, 0.3); animation: in 0.4s var(--spring); }
@@ -383,6 +384,7 @@ a.more .ic { transform: none; }
 .boards { display: grid; gap: 12px; }
 .stop-card { padding: 14px 16px 6px 18px; border-radius: var(--r2); background: var(--card); box-shadow: var(--shadow); }
 .stop-card header { display: flex; align-items: center; gap: 12px; margin-bottom: 4px; }
+.stop-card .bld { display: grid; place-items: center; width: 26px; height: 26px; flex: none; border-radius: 9px; background: var(--accent); color: var(--on-accent); font-size: var(--f2); font-weight: 700; }
 .stop-card header p { flex: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; font-size: var(--f2); color: var(--mute); }
 .stop-card header b { font-size: var(--f3); color: var(--ink); }
 .stop-card header p .ic { width: 15px; height: 15px; }
@@ -445,22 +447,58 @@ a.more .ic { transform: none; }
 .login .err { display: flex; align-items: center; gap: 8px; margin: 14px 4px 0; font-size: var(--f2); font-weight: 600; color: var(--signal-text); animation: shake 0.36s var(--ease); }
 @keyframes shake { 20%, 60% { transform: translateX(-6px); } 40%, 80% { transform: translateX(6px); } }
 
-.splash { position: fixed; inset: 0; z-index: 90; display: grid; place-items: center; background: var(--bg); transition: opacity 0.35s var(--ease); }
+/* Знак — той самий малюнок, що й іконка. На заставці він оживає: автобус доїжджає до зупинки, а поки щось ще
+   вантажиться, їздить колами: одне коло замальовує дорогу, наступне стирає. На екрані входу навпаки: відʼїжджає
+   від зупинки й стає так, як на іконці. */
+.splash { position: fixed; inset: 0; z-index: 90; background: var(--bg); transition: opacity 0.35s var(--ease); }
 .splash.gone { opacity: 0; pointer-events: none; }
-.logo { width: 72px; height: 72px; border-radius: var(--r2); display: grid; place-items: center; background: var(--hero); color: #fff; animation: logo 0.5s var(--spring) both; }
-.logo svg { width: 44px; height: 44px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
-.logo .ring { stroke-dasharray: 57; stroke-dashoffset: 57; animation: ring 0.8s var(--ease) 0.1s forwards; }
-.logo .hand { stroke: var(--sky); transform-origin: 12px 12px; animation: spin 1.4s var(--ease) infinite; }
-.logo .hand2 { transform-origin: 12px 12px; animation: spin 4.2s linear infinite; }
-.logo .pip { fill: var(--signal); stroke: none; }
+.splash .logo { position: absolute; left: calc(50% - 56px); top: calc(var(--mid, 50%) - 56px); }
+.splash p { position: absolute; left: 0; right: 0; top: calc(var(--mid, 50%) + 84px); display: none; text-align: center; color: var(--mute); }
+.splash p .link { display: block; width: 100%; font-size: var(--f3); }
+.splash.stuck p { display: block; animation: in 0.5s var(--ease); }
+.logo { --go: cubic-bezier(0.5, 0, 0.25, 1); width: 112px; height: 112px; border-radius: 22.5%; overflow: hidden; }
+.logo svg { display: block; width: 100%; height: 100%; }
+.login .logo { width: 84px; height: 84px; }
+.m-bus, .m-min, .m-hour { transform-origin: 512px 512px; }
+.m-ping { transform-box: fill-box; transform-origin: center; }
+.login .m-bus, .login .m-min { animation: leave 1s var(--go) 0.2s backwards; }
+.login .m-trail { animation: trace 1s var(--go) 0.2s backwards; }
+.splash .m-bus, .splash .m-min { animation: leg 0.55s var(--go) 0.1s both, lap 1.3s var(--go) 0.75s infinite; }
+.splash .m-trail { animation: fill 0.55s var(--go) 0.1s both, laps 2.6s var(--go) 0.75s infinite; }
+.splash .m-hour { animation: spin 15s linear 0.1s infinite; }
+.splash .m-ping { animation: ping 1.3s var(--ease) 0.58s infinite; }
+.splash.stuck .logo * { animation: none; }
+@media not all and (display-mode: standalone) { .splash .logo { animation: logo 0.4s var(--ease); } }
+@keyframes leg { to { transform: rotate(168deg); } }
+@keyframes lap { 0%, 8% { transform: rotate(168deg); } 100% { transform: rotate(528deg); } }
+@keyframes fill { to { stroke-dashoffset: 0; } }
+@keyframes laps { 0%, 4% { stroke-dashoffset: 0; } 50% { stroke-dashoffset: -360; } 50.01%, 54% { stroke-dashoffset: 360; } 100% { stroke-dashoffset: 0; } }
+@keyframes leave { from { transform: rotate(-192deg); } }
+@keyframes trace { from { stroke-dashoffset: 360; } }
+@keyframes ping { 0% { opacity: 0.9; } 45%, 100% { opacity: 0; transform: scale(2.2); } }
 @keyframes logo { from { opacity: 0; transform: scale(0.7); } }
-@keyframes ring { to { stroke-dashoffset: 0; } }
 
+/* Поки дані в дорозі: по лінії біжить вогник, від зупинки до зупинки. */
 .sk { border-radius: var(--r2); background: linear-gradient(100deg, var(--card) 35%, var(--fill) 50%, var(--card) 65%) 0 0 / 300% 100%; animation: shimmer 1.5s linear infinite; }
-.sk-hero { height: 250px; margin-bottom: 20px; }
-.sk-line { height: 64px; margin: 8px 0 0 40px; }
-.sk-leave { height: 290px; }
 .sk-text { height: 14px; width: 110px; border-radius: var(--r3); }
+.sk-time { height: 38px; width: 132px; margin: 14px 0 2px; border-radius: var(--r1); }
+.sk-card { height: 64px; }
+.sk-board { height: 156px; }
+.leave.ghost .sk { background: var(--fill); animation: blink 1.7s ease-in-out infinite; }
+.ghost .bed { stroke: var(--fill); stroke-width: 5; opacity: 1; }
+.ghost .spark { stroke: light-dark(#4aa3ec, var(--sky)); stroke-width: 5; stroke-dasharray: 0.12 2; stroke-dashoffset: 0.12; animation: spark 1.7s cubic-bezier(0.4, 0.1, 0.5, 0.9) infinite; }
+.ghost .spot { fill: var(--fill); }
+.ghost .stop { stroke: var(--line); }
+@keyframes spark { to { stroke-dashoffset: -1.02; } }
+.hero.ghost { height: 270px; }
+.hero.ghost .sk { background: rgba(255, 255, 255, 0.12); animation: glow 1.7s ease-in-out infinite; }
+.hero.ghost .sk-time { width: 200px; height: 62px; margin: 20px 0 26px; }
+.hero.ghost .dayline { margin-top: 54px; }
+.hero.ghost .dayline li i { animation: node 1.7s ease-in-out infinite; animation-delay: calc(var(--k) * 0.28s); }
+.line.ghost .node { background: var(--line); animation: node 1.7s ease-in-out infinite; animation-delay: calc(var(--k) * 0.16s); }
+.line.ghost .sk { animation-delay: calc(var(--k) * 0.16s - 1.5s); }
+@keyframes node { 0%, 45%, 100% { transform: scale(0.5); } 18% { transform: none; background: var(--sky); border-color: var(--sky); } }
+@keyframes glow { 50% { background: rgba(255, 255, 255, 0.2); } }
 @keyframes shimmer { from { background-position: 100% 0; } to { background-position: -50% 0; } }
 
 /* ================= Навігація ================= */
@@ -472,6 +510,8 @@ a.more .ic { transform: none; }
 .ind { position: absolute; inset: var(--t) var(--r) var(--b) var(--l); border-radius: var(--r3); background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .ind.ready[data-dir="fwd"] { transition: --r 0.3s var(--ease), --b 0.3s var(--ease), --l 0.52s var(--ease), --t 0.52s var(--ease); }
 .ind.ready[data-dir="back"] { transition: --l 0.3s var(--ease), --t 0.3s var(--ease), --r 0.52s var(--ease), --b 0.52s var(--ease); }
+.tabbar.rise { animation: rise 0.7s var(--ease) both; }
+@keyframes rise { from { transform: translateY(calc(100% + var(--tab-gap))); } }
 .tabbar a { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; border-radius: var(--r3); text-decoration: none; color: var(--mute); font-size: var(--f1); font-weight: 600; transition: color 0.24s; }
 .tabbar a[aria-current] { color: var(--accent); }
 .tabbar .ic { width: 27px; height: 27px; transition: transform 0.36s var(--spring); }
@@ -483,6 +523,7 @@ a.more .ic { transform: none; }
   :root { --side: 40px; --tab-h: 0px; --tab-gap: 0px; }
   .view { max-width: 980px; margin: 0 0 0 calc(232px + max(0px, (100vw - 232px - 980px) / 2)); padding: calc(var(--top) + 36px) var(--side) 64px; }
   .tabbar { inset: 0 auto 0 0; width: 232px; max-width: none; height: auto; margin: 0; padding: 84px 14px 24px; display: flex; flex-direction: column; gap: 4px; border-radius: 0; background: var(--card); box-shadow: inset -1px 0 0 var(--line); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .tabbar.rise { animation: none; }
   .tabbar::before { content: "Розклад"; position: absolute; top: 34px; left: 28px; font: 800 var(--f4)/1.2 var(--font); letter-spacing: -0.02em; }
   .tabbar a { flex: none; flex-direction: row; justify-content: flex-start; gap: 12px; height: 46px; padding: 0 16px; font-size: var(--f3); }
   .tabbar .ic { width: 22px; height: 22px; }

@@ -1,15 +1,16 @@
 // «Розклад»: запуск, дані, перемикання екранів і всі натискання. Самі екрани — у сусідніх файлах.
-import { S, sb, ui, $, esc, icon, toast, kyivToday, mondayOf, addDays, applyTheme, setTheme, reduceMotion } from "./core.js";
+import { S, sb, ui, $, esc, icon, toast, savedSession, kyivToday, mondayOf, addDays, applyTheme, setTheme, reduceMotion } from "./core.js";
 import { patch } from "./lib/patch.js";
 import { keepRecent } from "./lib/week.js";
 import { closeSheet } from "./sheet.js";
 import { freshLessons, decide, decideFrom, fillBySubgroup, byRule, attends } from "./lessons.js";
-import { renderToday, watchToday, missed, move } from "./today.js";
+import { renderToday, ghostToday, watchToday, missed, move } from "./today.js";
 import { renderWeek, jumpTo, jumpNew, trackScroll } from "./week-view.js";
 import { renderMap, mountMap, unmountMap, mapActions, addRoute } from "./map-view.js";
 import { renderSettings, settingsActions, refreshPush, loadTokens } from "./settings.js";
 import { T, loadConfig } from "./transit.js";
-import { checkUpdate } from "./update.js";
+import { checkUpdate, updateOnStart } from "./update.js";
+import { LOGO, settle, reveal } from "./splash.js";
 
 const TABS = ["today", "week", "map", "settings"];
 const CACHE_KEY = "rozklad-cache-v2";
@@ -26,9 +27,10 @@ function loadCache() {
   localStorage.removeItem("rozklad-cache-v1");
   try {
     const c = JSON.parse(localStorage.getItem(CACHE_KEY));
-    if (!c) return;
+    if (!c) return false;
     Object.assign(S, { lessons: c.lessons, past: c.past, rules: new Map(c.rules), days: new Map(c.days), settings: c.settings, fetches: c.fetches, loadedAt: c.loadedAt, loaded: true });
-  } catch { /* битий кеш ігноруємо */ }
+    return true;
+  } catch { return false; /* битий кеш ігноруємо */ }
 }
 
 const COLUMNS = "id,date,dow,pair,start_time,end_time,subject,type,teacher,subgroup,room,building,rule_key";
@@ -39,6 +41,8 @@ function loadData() {
   return (loading ??= (async () => {
     const from = mondayOf(kyivToday());
     try {
+      // Без чинного входу база мовчки віддає порожнє: краще лишити збережене, ніж затерти його нічим.
+      if (!(await sb.auth.getSession()).data.session) throw new Error("немає звʼязку зі входом");
       const [l, r, s, f, d] = await Promise.all([
         sb.from("lessons").select(COLUMNS).gte("date", addDays(from, -120)).lte("date", addDays(from, 13)).is("removed_at", null).neq("type", "ПрС").order("date", { ascending: false }).order("pair").limit(1000),
         sb.from("attendance_rules").select("rule_key,attend,auto"),
@@ -100,8 +104,6 @@ function announce() {
 const PAGES = { today: renderToday, week: renderWeek, map: renderMap, settings: renderSettings };
 const TITLES = { today: "Сьогодні", week: "Тиждень", map: "Карта", settings: "Налаштування" };
 
-const LOGO = `<div class="logo"><svg viewBox="0 0 24 24"><circle class="ring" cx="12" cy="12" r="9"/><path class="hand2" d="M12 12V7"/><path class="hand" d="M12 12l3.5 2"/><circle class="pip" cx="12" cy="12" r="1.4"/></svg></div>`;
-
 function renderLogin() {
   const L = S.login, signup = L.mode === "signup";
   return `<section class="login">${LOGO}
@@ -115,13 +117,15 @@ function renderLogin() {
     ${L.error ? `<p class="err" role="alert">${icon("alert")}${esc(L.error)}</p>` : ""}</section>`;
 }
 
-const skeleton = () => `<header class="top"><h1>${TITLES[S.tab]}</h1></header><div class="sk sk-hero"></div><div class="sk sk-line"></div><div class="sk sk-line"></div><div class="sk sk-line"></div>`;
+const skeleton = () => `<header class="top"><h1>${TITLES[S.tab]}</h1></header>${S.tab === "today" ? ghostToday()
+  : `<ol class="line ghost" aria-hidden="true">${[0, 1, 2, 3, 4, 5].map((k) => `<li style="--k:${k}"><span class="node"></span><div class="sk sk-card"></div></li>`).join("")}</ol>`}`;
 
-let entering = 0;
+let entering = 0, opened = false;
 /** enter: немає — оновити на місці; 0 — зʼява; −1 / 1 — вʼїзд зліва чи справа. */
 ui.render = ({ enter = null } = {}) => {
+  if (!opened) return;               // ще заставка: перший екран намалює reveal
   const view = $("#view");
-  const html = !S.session ? renderLogin() : S.loaded ? PAGES[S.tab]() : skeleton();
+  const html = !S.session ? renderLogin() : S.loaded || S.tab === "map" ? PAGES[S.tab]() : skeleton();   // карті розклад не потрібен
   if (enter !== null) {
     view.replaceChildren();
     if (!reduceMotion.matches) {
@@ -133,7 +137,7 @@ ui.render = ({ enter = null } = {}) => {
   patch(view, html);
   view.className = `view v-${S.session ? S.tab : "login"}${entering ? " enter" : ""}`;
   renderBar();
-  if (S.tab === "map" && S.session && S.loaded) mountMap();
+  if (S.tab === "map" && S.session) mountMap();
   if (S.tab === "today") move();
 };
 
@@ -221,12 +225,14 @@ addEventListener("scroll", () => {
   ticking = true;
   requestAnimationFrame(() => { ticking = false; trackScroll(); });
 }, { passive: true });
-document.addEventListener("visibilitychange", () => {
+function refresh() {
   if (document.hidden || !S.session) return;
-  checkUpdate();
   loadData();
   if (S.tab === "today") watchToday(true);
-});
+}
+document.addEventListener("visibilitychange", () => { refresh(); if (!document.hidden && S.session) checkUpdate(); });
+addEventListener("offline", () => ui.render());
+addEventListener("online", () => { ui.render(); refresh(); });
 
 // ---------- Старт ----------
 async function start() {
@@ -234,28 +240,34 @@ async function start() {
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => applyTheme());
   const h = location.hash.slice(1);
   S.tab = TABS.includes(h) ? h : "today";
-  loadCache();
-  const { data: { session } } = await sb.auth.getSession();
-  S.session = session;
-  if (!session) {
-    const { data } = await sb.rpc("account_exists");
-    S.login.mode = data === false ? "signup" : "signin";
-  }
-  ui.render({ enter: 0 });
-  const splash = $("#splash");
-  setTimeout(() => { splash.classList.add("gone"); setTimeout(() => splash.remove(), 400); }, reduceMotion.matches ? 0 : 350);
-  if (session) {
-    loadData();
+  const update = updateOnStart();
+  // Збережене показуємо одразу: ключ входу оновлюється у фоні, чекати на мережу не треба.
+  const cached = loadCache();
+  S.session = savedSession() ?? (await sb.auth.getSession().catch(() => null))?.data.session ?? null;
+  let ready = null;
+  if (S.session) {
+    const data = loadData();
+    if (!cached) ready = data;
     if (S.tab === "today") watchToday(true);
     if (S.tab === "settings") { refreshPush(); loadTokens(); }
-  }
+  } else ready = sb.rpc("account_exists").then(({ data }) => { S.login.mode = data === false ? "signup" : "signin"; ui.render(); });
   sb.auth.onAuthStateChange((_event, s) => {
+    if (!s && savedSession()) return;          // немає мережі, але вхід ніхто не скасовував
     const was = !!S.session;
     S.session = s;
     if (!was && s) { S.tab = "today"; ui.render({ enter: 0 }); loadData(); watchToday(true); }
     if (was && !s) { unmountMap(); watchToday(false); ui.render({ enter: 0 }); }
   });
+  await settle(ready);
+  if (update.found && await update.done) return;   // вийшла нова збірка: сторінка вже перезавантажується
+  reveal(() => {
+    opened = true;
+    S.login.mode ??= "signin";
+    ui.render({ enter: 0 });
+    $("#tabbar").classList.add("rise");
+  });
 }
 start();
 
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
+// update() — щоб комплект для роботи без мережі складався одразу, а не колись потім.
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").then((r) => r.update()).catch(() => {});

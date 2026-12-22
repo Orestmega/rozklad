@@ -1,7 +1,7 @@
 // Локальне демо без бази: dist/ + підставний клієнт у памʼяті. Маршрути справжні (відкриті дані Львова),
 // автобуси їдуть по них «наживо», а дім, зупинки й вибір пар вигадані: жодних особистих даних тут немає.
 //   node scripts/build-web.mjs && node scripts/demo.mjs [--serve]
-// Сцени: ?scene=day (типова) | soon | walk | ride | late | idle | many | empty | login
+// Сцени: ?scene=day (типова) | soon | walk | ride | late | idle | many | empty | login; &lag=3000 — повільна мережа
 import { cpSync, rmSync, mkdirSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { parseTimetable, ruleKey } from "../supabase/functions/_shared/timetable.js";
@@ -49,8 +49,9 @@ cpSync(new URL("demo-client.js", import.meta.url), new URL("fake-supabase.js", d
 
 const t = Date.now();
 const edit = (f, fn) => writeFileSync(new URL(f, demo), fn(readFileSync(new URL(f, demo), "utf8")));
-edit("index.html", (s) => s.replace("</head>", "<style>html{scrollbar-width:none}</style></head>"));
-edit("core.js", (s) => s.replace(/https:\/\/esm\.sh\/@supabase\/supabase-js@[\d.]+/, `./fake-supabase.js?v=${t}`));
+const FAKE = [/https:\/\/esm\.sh\/@supabase\/[^"]+/g, `./fake-supabase.js?v=${t}`];
+edit("index.html", (s) => s.replace("</head>", "<style>html{scrollbar-width:none}</style></head>").replace(...FAKE).replace(/ *<link rel="preconnect".*\n/, ""));
+edit("core.js", (s) => s.replace(...FAKE));
 writeFileSync(new URL("sw.js", demo), "// без кешу в демо\n");
 writeFileSync(new URL("phone.html", demo), `<!DOCTYPE html><meta charset="utf-8"><title>Демо</title><style>body{margin:0;background:#8a94a3;display:flex;gap:20px;padding:14px;justify-content:center}iframe{width:var(--w,390px);height:calc(100vh - 28px);border:0;border-radius:26px;background:#fff}</style><script>
 const q=new URLSearchParams(location.search);document.documentElement.style.setProperty("--w",(q.get("w")||390)+"px");const list=(q.get("tabs")||"today,week").split(",");

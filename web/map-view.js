@@ -1,4 +1,4 @@
-// Екран «Карта»: один корпус за раз, автобуси, що їдуть до моєї зупинки, і найближчі відправлення.
+// Екран «Карта»: дорога до всіх моїх корпусів (або до одного), автобуси, що їдуть до моїх зупинок, і найближчі відправлення.
 import { S, sb, ui, $, esc, icon, clock, seg, stepper, fold, foldButton, toast, plural, reduceMotion } from "./core.js";
 import { MapView, TAIL } from "./map.js";
 import { T, optionsOf, placeOf, stopName, shortNo, routeName, colorOf, loadConfig, loadLines, loadLive, reloadTransit, fetchAll } from "./transit.js";
@@ -7,28 +7,36 @@ import { vehicleKind, routeNo } from "./lib/vehicles.js";
 import { openSheet, updateSheet, closeSheet } from "./sheet.js";
 import { plannedBus } from "./today.js";
 
-const M = { view: null, timer: null, building: null, all: false, pick: null, edit: null, coming: 0, failed: false, stops: null };
+const M = { view: null, timer: null, building: "", all: false, pick: null, edit: null, coming: 0, failed: false, stops: null };
 
 const buildings = () => [...new Set(T.options.map((o) => o.building))];
-/** Корпус на карті: вибраний мною, інакше той, де найближча пара. */
-const chosen = () => [M.building, ui.nextBuilding?.(), buildings()[0]].find((b) => b && buildings().includes(b)) ?? null;
+/** Корпус, на якому зосередились; порожньо — видно дорогу до всіх. */
+const chosen = () => (buildings().includes(M.building) ? M.building : "");
+/** Корпуси на карті: спершу той, де найближча пара. */
+const shown = () => {
+  const next = ui.nextBuilding?.();
+  return buildings().filter((b) => !chosen() || b === chosen()).sort((a, b) => (b === next) - (a === next));
+};
+const shownOptions = () => shown().flatMap(optionsOf);
 
 // ---------- Карта ----------
 function scene() {
-  const b = chosen(), opts = optionsOf(b), main = opts.find((o) => o.alight_stop_id) ?? opts[0];
-  if (!main) return null;
+  const opts = shownOptions(), home = placeOf("home");
+  if (!opts.length) return null;
   const at = (id) => (id && T.stops.get(id) ? { ...T.stops.get(id), name: stopName(id) } : null);
-  const place = placeOf(b), home = placeOf("home");
   return {
     lines: T.lines.filter((x) => opts.some((o) => o.id === x.optionId)),
-    boardStop: at(main.board_stop_id), alightStop: at(main.alight_stop_id), walkTo: main.walk_to_min,
-    home: home?.lat != null ? home : null, building: place?.lat != null ? place : null,
+    home: home?.lat != null ? home : null,
+    trips: shown().map((b) => {
+      const list = optionsOf(b), main = list.find((o) => o.alight_stop_id) ?? list[0], place = placeOf(b);
+      return { boardStop: at(main.board_stop_id), alightStop: at(main.alight_stop_id), walkTo: main.walk_to_min, building: place?.lat != null ? place : null };
+    }),
   };
 }
 
 /** Автобуси для карти: ті, що їдуть до моєї зупинки; решта — лише на прохання. */
 function buses() {
-  const opts = optionsOf(chosen()), out = [];
+  const opts = shownOptions(), out = [];
   const eta = new Map(T.live.options.filter((o) => opts.some((x) => x.id === o.id)).flatMap((o) => o.departures).map((d) => [d.tripId, Math.round((d.dep - Date.now()) / 60000)]));
   for (const v of T.live.vehicles) {
     const x = T.lines.find((l) => l.routeId === v.routeId && opts.some((o) => o.id === l.optionId) && (v.directionId == null || l.direction == null || v.directionId === l.direction));
@@ -115,7 +123,7 @@ function board(o) {
   const now = Date.now();
   const rows = nextByRoute(live?.departures ?? [], o.route_ids, now);
   return `<section class="stop-card" data-key="opt-${o.id}">
-    <header><p><b>${esc(stopName(o.board_stop_id))}</b>${o.alight_stop_id ? `${icon("arrow")}${esc(stopName(o.alight_stop_id))}` : "<span>далі сам</span>"}</p>
+    <header><span class="bld" aria-label="Корпус ${esc(o.building)}">${esc(o.building)}</span><p><b>${esc(stopName(o.board_stop_id))}</b>${o.alight_stop_id ? `${icon("arrow")}${esc(stopName(o.alight_stop_id))}` : "<span>далі сам</span>"}</p>
       <button class="round small" data-action="opt-edit" data-id="${o.id}" aria-label="Змінити маршрут">${icon("edit")}</button></header>
     ${rows.map(({ routeId, list: [a, b] }) => `<div class="bus-row" data-key="${esc(routeId)}"><span class="no" style="--c:${colorOf(routeId)}">${esc(shortNo(routeId))}</span>
       ${!T.live ? '<span class="sk sk-text"></span>' : a ? `<p><b class="${a.live ? "live" : ""}">${a.dep - now < 45000 ? "зараз" : `${Math.round((a.dep - now) / 60000)} хв`}</b>${clock(a.dep)}${a.live ? "" : ", за розкладом"}</p>${b ? `<em>далі ${clock(b.dep)}</em>` : ""}` : "<p>найближчим часом немає</p>"}</div>`).join("")}
@@ -128,17 +136,23 @@ function places() {
     <button class="btn soft" data-action="opt-new">${icon("plus")}Додати маршрут</button>`;
 }
 
+/** Поки карта вантажиться: дорога від дому до корпусів, якою біжить вогник. */
+const WAY = ["M322 300C262 330 226 296 214 246S176 178 150 152S116 116 92 84", "M322 300C330 232 296 214 284 170S250 118 214 100"];
+const mapWait = () => `<svg class="map-wait ghost" data-key="wait" viewBox="0 0 390 380" aria-hidden="true">
+  ${WAY.map((d) => `<path class="ln bed" d="${d}"/>`).join("")}${WAY.map((d, i) => `<path class="ln spark" d="${d}" pathLength="1" style="animation-delay:${i * 0.35}s"/>`).join("")}
+  <circle class="spot" cx="322" cy="300" r="15"/><rect class="spot" x="77" y="69" width="30" height="30" rx="10"/><rect class="spot" x="199" y="85" width="30" height="30" rx="10"/></svg>`;
+
 export function renderMap() {
-  const b = chosen(), list = buildings(), [cls, text] = status();
-  return `<header class="top"><h1>Карта</h1>${list.length > 1 ? seg("map-bld", list.map((x) => [x, x]), b) : ""}</header>
+  const list = buildings(), [cls, text] = status();
+  return `<header class="top"><h1>Карта</h1>${list.length > 1 ? seg("map-bld", [["", "Усі"], ...list.map((x) => [x, x])], chosen()) : ""}</header>
     <div class="mapwrap${M.failed ? " failed" : ""}" data-key="mapwrap">
-      ${M.failed ? `<div class="empty">${icon("map")}<b>Карта не завантажилась</b><button class="btn soft" data-action="map-retry">Спробувати ще</button></div>` : '<div id="mapbox" class="map" data-key="mapbox" data-keep></div>'}
+      ${M.failed ? `<div class="empty">${icon("map")}<b>Карта не завантажилась</b><button class="btn soft" data-action="map-retry">Спробувати ще</button></div>` : `<div id="mapbox" class="map" data-key="mapbox" data-keep></div>${mapWait()}`}
       <button class="round map-me" data-action="map-me" aria-label="Показати, де я">${icon("target")}</button>
       <a class="osm" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a>
       ${M.pick ? `<div class="pickbar" data-key="pickbar"><p>${esc(M.pick.label)}</p><button data-action="pick-cancel">Скасувати</button></div>` : ""}
     </div>
     <p class="status"><i class="${cls}"></i>${text}<button class="link" data-action="map-all">${M.all ? "Лише мої" : "Усі автобуси"}</button></p>
-    ${T.ready && !T.options.length ? `<div class="empty">${icon("bus")}<b>Ще немає маршрутів</b><p>Додай, як ти їздиш до корпусу.</p></div>` : `<div class="boards" data-key="boards">${optionsOf(b).map(board).join("")}</div>`}
+    ${T.ready && !T.options.length ? `<div class="empty">${icon("bus")}<b>Ще немає маршрутів</b><p>Додай, як ти їздиш до корпусу.</p></div>` : `<div class="boards" data-key="boards">${T.ready ? shownOptions().map(board).join("") : '<div class="sk sk-board"></div>'.repeat(2)}</div>`}
     ${foldButton("places", "Дім, корпуси, новий маршрут")}
     ${fold("places", places())}
     <p class="foot">${esc(T.live?.attribution ?? "Відкриті дані Львівської міської ради, CC BY 4.0")}</p>`;
@@ -227,7 +241,7 @@ export const mapActions = {
     else if (!M.view.goTo(c)) toast("Ти далеко від маршруту");
   }),
   "opt-edit": (t) => { M.edit = structuredClone(T.options.find((o) => o.id === Number(t.dataset.id))); editSheet(); },
-  "opt-new": () => { M.edit = { building: chosen() ?? T.places.find((p) => p.code !== "home")?.code ?? "Б", board_stop_id: null, alight_stop_id: null, route_ids: [], walk_to_min: 5, walk_from_min: 5 }; editSheet(); },
+  "opt-new": () => { M.edit = { building: chosen() || (T.places.find((p) => p.code !== "home")?.code ?? "Б"), board_stop_id: null, alight_stop_id: null, route_ids: [], walk_to_min: 5, walk_from_min: 5 }; editSheet(); },
   "opt-bld": (t) => { M.edit.building = t.dataset.v; updateSheet(); },
   "opt-step": (t) => { const f = t.dataset.f; M.edit[f] = Math.max(0, Math.min(60, M.edit[f] + Number(t.dataset.d))); updateSheet(); },
   "opt-alight-clear": () => { M.edit.alight_stop_id = null; updateSheet(); },

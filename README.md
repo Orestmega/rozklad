@@ -5,8 +5,10 @@
 - `web/` — PWA (GitHub Pages) на звичайних модулях, без фреймворків; `scripts/build-web.mjs` додає спільний парсер і мітки версій.
   - `app.js` — запуск, дані, натискання; `today.js`, `week-view.js`, `map-view.js`, `settings.js` — екрани.
   - `meet.js` — «жива лінія» (автобус і людина сходяться на зупинці); `map.js` — карта-коридор навколо маршруту.
+  - `splash.js` — заставка й відкриття застосунку; `update.js` і `sw.js` — оновлення та робота без мережі.
   - `lib/` — чиста логіка (постійний розклад, поїздка, геометрія) й оновлення DOM на місці; перевіряється в `tests/`.
 - `scripts/demo.mjs` — локальне демо без бази: справжні маршрути Львова, вигадані дім і вибір пар.
+- `scripts/make-icons.mjs` — малює іконки й стартові картинки iPhone зі знака в `web/index.html`; запускати після зміни знака.
 - `supabase/functions/_shared/timetable.js` — парсер розкладу (Deno і Node).
 - `supabase/functions/timetable-sync` — оновлення розкладу (pg_cron двічі на день і кнопка «Оновити»).
 - `supabase/migrations` — схема з RLS.

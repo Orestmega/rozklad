@@ -71,6 +71,13 @@ export function updateMeet(svg, t, now, color) {
   }
 }
 
+/** Чекаємо на план: два вогники, автобус і ти, біжать назустріч і далі разом. */
+export const ghostSvg = () => `<svg class="meet" viewBox="0 0 350 136" aria-hidden="true">
+  ${[PATHS.bus, PATHS.me].map((d) => `<path class="ln bed" d="${d}H318"/>`).join("")}
+  ${[PATHS.bus, PATHS.me].map((d) => `<path class="ln spark" d="${d}H318" pathLength="1"/>`).join("")}
+  <rect class="spot" x="2" y="12" width="40" height="24" rx="12"/><circle class="spot" cx="22" cy="112" r="14"/><rect class="spot" x="320" y="54" width="28" height="28" rx="9"/>
+  <circle class="stop" cx="134" cy="68" r="7"/><circle class="stop" cx="262" cy="68" r="7"/></svg>`;
+
 /** Вільний день: автобус підʼїжджає, чекає на тебе, не дочікується і їде далі. */
 export function idleSvg() {
   const still = reduceMotion.matches;
