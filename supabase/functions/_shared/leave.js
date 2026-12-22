@@ -10,7 +10,7 @@ export const RT_HORIZON_MIN = 45; // приблизно на стільки вп
  * @param {number} p.lessonStart              початок пари
  * @param {object} p.settings                 { prepMin, bufferMin, busWarnMin, walkExtraMin }
  * @param {Array}  p.options                  варіанти дороги до корпусу з висадкою:
- *   { id, routes: [{id, short}], walkToMin, walkFromMin, rideMin?, intervalMin?, boardName, departures: [{ routeId, route, dep, arr|null, source: 'gps'|'schedule' }] }
+ *   { id, routes: [{id, short}], walkToMin, walkFromMin, rideMin?, intervalMin?, boardName, departures: [{ routeId, route, dep, arr|null, source: 'gps'|'schedule', turn? }] }  // turn — автобус живий, але ще везе попередній рейс
  * @param {boolean} p.gpsFresh                чи свіжі дані GPS (≤ 2 хв)
  */
 export function planTrip({ now, lessonStart, settings, options, gpsFresh }) {
@@ -32,7 +32,7 @@ export function planTrip({ now, lessonStart, settings, options, gpsFresh }) {
       const arriveBuilding = d.dep + ride + (o.walkFromMin + extra) * MIN;
       const leave = d.dep - (o.walkToMin + extra) * MIN;
       all.push({
-        optionId: o.id, routeId: d.routeId, route: d.route, boardName: o.boardName, source: estimated ? "interval" : d.source,
+        optionId: o.id, routeId: d.routeId, route: d.route, boardName: o.boardName, source: estimated ? "interval" : d.source, turn: !!d.turn,
         dep: d.dep, arrive: arriveBuilding, leave, catchable: leave >= now - 30000, ok: arriveBuilding <= needArrive,
         marginMin: Math.floor((needArrive - arriveBuilding) / MIN),
       });

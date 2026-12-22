@@ -10,6 +10,7 @@
 - `scripts/demo.mjs` — локальне демо без бази: справжні маршрути Львова, вигадані дім і вибір пар.
 - `scripts/make-icons.mjs` — малює іконки й стартові картинки iPhone зі знака в `web/index.html`; запускати після зміни знака.
 - `supabase/functions/_shared/timetable.js` — парсер розкладу (Deno і Node).
+- `supabase/functions/_shared/transit-core.ts` — живі автобуси й відправлення; `runs.js` — рейси однієї машини: хто приїде наступним і не раніше, ніж довезе попередній.
 - `supabase/functions/timetable-sync` — оновлення розкладу (pg_cron двічі на день і кнопка «Оновити»).
 - `supabase/migrations` — схема з RLS.
 - `tests/` — `npm test`.

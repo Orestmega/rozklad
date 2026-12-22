@@ -1,4 +1,4 @@
-// Збирає сайт для GitHub Pages: web/ + спільний парсер у lib/. Мітка в адресах не дає телефону взяти застарілий файл,
+// Збирає сайт для GitHub Pages: web/ + спільні з сервером модулі в lib/. Мітка в адресах не дає телефону взяти застарілий файл,
 // а service worker отримує перелік файлів із відбитками: комплект у нього в кеші або точно такий, як тут, або його немає.
 import { cpSync, rmSync, mkdirSync, readFileSync, writeFileSync, readdirSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -8,7 +8,7 @@ const dist = new URL("../dist/", import.meta.url);
 rmSync(dist, { recursive: true, force: true });
 cpSync(new URL("../web/", import.meta.url), dist, { recursive: true });
 mkdirSync(new URL("lib/", dist), { recursive: true });
-cpSync(new URL("../supabase/functions/_shared/timetable.js", import.meta.url), new URL("lib/timetable.js", dist));
+for (const f of ["timetable.js", "runs.js"]) cpSync(new URL(`../supabase/functions/_shared/${f}`, import.meta.url), new URL(`lib/${f}`, dist));
 
 let v = process.env.GITHUB_SHA?.slice(0, 8);
 try { v ??= execSync("git rev-parse --short=8 HEAD").toString().trim(); } catch { v = String(Date.now()); }

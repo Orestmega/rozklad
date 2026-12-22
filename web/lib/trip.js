@@ -10,7 +10,7 @@ export function tripFrom(data, option) {
   const walkFrom = ((option?.walk_from_min ?? 0) + (data.settings?.walkExtraMin ?? 0)) * MIN;
   return {
     lessonId: t.id, date: t.date, startTime: t.startTime, building: t.building,
-    routeId: r.routeId, route: r.route, source: r.source, mode: p.mode,
+    routeId: r.routeId, route: r.route, source: r.source, turn: !!r.turn, mode: p.mode,
     board: r.boardName, alightAt: data.route?.alightName ?? "",
     prepare: p.prepareAt ?? null, leave: r.leave, dep: r.dep, alight: Math.max(r.dep, r.arrive - walkFrom), arrive: r.arrive,
     margin: r.marginMin, late: p.status === "late" ? p.lateMin : 0,
@@ -28,7 +28,7 @@ export function currentTrip(saved, data, option, now) {
   const p = data?.plan ?? {};
   const same = [p.thisBus, p.rec, p.nextBus, p.lastOk].find((b) => b && b.routeId === saved.routeId && Math.abs(b.dep - saved.dep) <= 5 * MIN);
   const shift = same ? same.dep - saved.dep : 0;
-  return { ...saved, dep: saved.dep + shift, alight: saved.alight + shift, arrive: saved.arrive + shift, source: same?.source ?? saved.source };
+  return { ...saved, dep: saved.dep + shift, alight: saved.alight + shift, arrive: saved.arrive + shift, source: same?.source ?? saved.source, turn: same?.turn ?? saved.turn };
 }
 
 /** wait → prepare → walk → ride → walk2 → done */
@@ -61,7 +61,7 @@ export function inTime(ms) {
 
 /**
  * Найближчі відправлення без повторів: той самий автобус приходить і з GPS, і з розкладу.
- * Повертає [{ routeId, list: [{ dep, arr, live }] }] у порядку маршрутів.
+ * Повертає [{ routeId, list: [{ dep, arr, live, turn }] }] у порядку маршрутів.
  */
 export function nextByRoute(departures, routeIds, now, n = 2) {
   const live = departures.filter((d) => d.source === "gps");
@@ -72,7 +72,7 @@ export function nextByRoute(departures, routeIds, now, n = 2) {
     const list = [];
     for (const d of mine) {
       if (list.some((x) => Math.abs(x.dep - d.dep) < MIN)) continue;
-      list.push({ dep: d.dep, arr: d.arr ?? null, live: d.source === "gps", tripId: d.tripId });
+      list.push({ dep: d.dep, arr: d.arr ?? null, live: d.source === "gps", turn: !!d.turn, tripId: d.tripId });
       if (list.length === n) break;
     }
     return { routeId: id, list };

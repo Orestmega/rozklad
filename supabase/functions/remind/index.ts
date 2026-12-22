@@ -54,7 +54,7 @@ Deno.serve(async (req) => {
       if (ds.remind_prepare && now >= plan.prepareAt && now < plan.leaveAt + 2 * MIN) {
         actions.push(await once(userId, "prepare", t.id, { title: `Час збиратися · вийти о ${clock(plan.leaveAt)}`, body: `${ride}${noGps}. ${where}.`, tag: "prepare", ttl: 1800 }));
       }
-      if (ds.remind_bus && r.source === "gps" && now >= plan.busWarnAt && now < r.dep) {
+      if (ds.remind_bus && r.source === "gps" && !r.turn && now >= plan.busWarnAt && now < r.dep) {
         const inMin = Math.max(0, Math.round((r.dep - now) / MIN));
         actions.push(await once(userId, "bus", t.id, { title: `Автобус ${r.route.replace(/^А/, "")} наближається`, body: `Буде на зупинці «${r.boardName}» о ${clock(r.dep)} (через ${inMin} хв). Виходь о ${clock(plan.leaveAt)}.`, tag: "bus", ttl: 600 }));
       }

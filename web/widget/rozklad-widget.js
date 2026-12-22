@@ -118,7 +118,7 @@ function leaveLine(stack, d, size = 12) {
   img.imageSize = new Size(size + 2, size + 2);
   if (p.status === "ok" && p.rec) {
     text(row, `Вийти о ${hm(p.leaveAt)} · ${routeNo(p.rec.route)} з ${p.rec.boardName.replace(/\s*\(\d+\)$/, "")} о ${hm(p.rec.dep)}`, size, C.ink, "semibold");
-    if (p.mode !== "gps") text(row, " · розклад", size, C.dim);
+    if (p.mode !== "gps" || p.rec.turn) text(row, p.mode === "gps" ? " · орієнтовно" : " · розклад", size, C.dim);
   } else if (p.status === "late" && p.rec) {
     text(row, `Вчасно не встигаєш · ${routeNo(p.rec.route)} о ${hm(p.rec.dep)}`, size, C.pink, "semibold");
   } else {

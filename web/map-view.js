@@ -1,7 +1,7 @@
 // Екран «Карта»: дорога до всіх моїх корпусів (або до одного), автобуси, що їдуть до моїх зупинок, і найближчі відправлення.
-import { S, sb, ui, $, esc, icon, clock, seg, stepper, fold, foldButton, toast, plural, reduceMotion } from "./core.js";
-import { MapView, TAIL } from "./map.js";
-import { T, optionsOf, placeOf, stopName, shortNo, routeName, colorOf, loadConfig, loadLines, loadLive, reloadTransit, fetchAll } from "./transit.js";
+import { S, sb, ui, $, esc, icon, clock, seg, stepper, fold, foldButton, toast, reduceMotion } from "./core.js";
+import { MapView, tailFrom } from "./map.js";
+import { T, optionsOf, placeOf, stopName, shortNo, routeName, colorOf, loadConfig, loadLines, loadLive, departuresOf, reloadTransit, fetchAll } from "./transit.js";
 import { nextByRoute } from "./lib/trip.js";
 import { vehicleKind, routeNo } from "./lib/vehicles.js";
 import { openSheet, updateSheet, closeSheet } from "./sheet.js";
@@ -34,42 +34,54 @@ function scene() {
   };
 }
 
-/** Автобуси для карти: ті, що їдуть до моєї зупинки; решта — лише на прохання. */
+/**
+ * Автобуси для карти: ті, що їдуть до моєї зупинки, і ті, що приїдуть наступними, хоч зараз іще прямують до кінцевої.
+ * Решта — лише на прохання. next — найближчий на кожному маршруті до корпусу: його видно завжди.
+ */
 function buses() {
-  const opts = shownOptions(), out = [];
-  const eta = new Map(T.live.options.filter((o) => opts.some((x) => x.id === o.id)).flatMap((o) => o.departures).map((d) => [d.tripId, Math.round((d.dep - Date.now()) / 60000)]));
+  const opts = shownOptions(), out = [], now = Date.now();
+  const soon = opts.flatMap((o) => departuresOf(o.id)).filter((d) => d.vehicleId && d.dep > now - 30000).sort((a, b) => a.dep - b.dep);
+  const eta = new Map(), first = new Map();    // машина → за скільки хвилин; маршрут → машина, що приїде першою
+  for (const d of soon) {
+    if (!eta.has(d.vehicleId)) eta.set(d.vehicleId, Math.round((d.dep - now) / 60000));
+    if (!first.has(d.routeId)) first.set(d.routeId, d.vehicleId);
+  }
+  const way = (v) => T.lines.find((l) => l.routeId === v.routeId && opts.some((o) => o.id === l.optionId));
   for (const v of T.live.vehicles) {
-    const x = T.lines.find((l) => l.routeId === v.routeId && opts.some((o) => o.id === l.optionId) && (v.directionId == null || l.direction == null || v.directionId === l.direction));
-    const base = { id: v.id, tripId: v.tripId, main: x?.alight != null, no: routeNo(v.route), kind: vehicleKind(v.route), lat: v.lat, lon: v.lon, bearing: v.bearing, speed: v.speed, fresh: v.fresh };
+    const mine = way(v), x = v.directionId == null || mine?.direction == null || v.directionId === mine.direction ? mine : null;
+    const base = { id: v.id, main: mine?.alight != null, no: routeNo(v.route), kind: vehicleKind(v.route), lat: v.lat, lon: v.lon, bearing: v.bearing, speed: v.speed, fresh: v.fresh, eta: eta.get(v.id) ?? null, way: mine };
     const q = x?.line.project(v.lat, v.lon, { bearing: v.speed > 1 ? v.bearing : null });
     const left = q && q.d < 90 ? x.board - q.s : null;                    // метрів до моєї зупинки
-    if (left != null && left > -40) out.push({ ...base, line: x.line, s: q.s, left, color: colorOf(v.routeId), eta: eta.get(v.tripId) ?? null });
+    if (left != null && left > -40) out.push({ ...base, line: x.line, s: q.s, color: colorOf(v.routeId) });
+    else if (first.get(v.routeId) === v.id) out.push({ ...base, line: null, turn: true, color: colorOf(v.routeId) });
     else if (M.all && M.view.inside(v.lat, v.lon)) out.push({ ...base, line: null, color: v.mine === false ? "#8595aa" : colorOf(v.routeId), eta: null, dim: true });
   }
-  const coming = out.filter((b) => b.line && b.fresh && (b.eta != null || b.left < TAIL)).sort((a, b) => a.left - b.left);
+  const coming = out.filter((b) => !b.dim && b.fresh && b.eta != null).sort((a, b) => a.eta - b.eta);
   // Виділяємо автобус із плану, а якщо його немає — найближчий із тих, що довезуть до корпусу.
-  const plan = plannedBus(), live = T.live.options.flatMap((o) => o.departures);
-  const mine = plan && live.find((d) => d.routeId === plan.routeId && Math.abs(d.dep - plan.dep) < 90000)?.tripId;
-  const hot = coming.find((b) => mine && b.tripId === mine) ?? coming.find((b) => b.main) ?? coming[0];
+  const plan = plannedBus(), mine = plan && soon.find((d) => d.routeId === plan.routeId && Math.abs(d.dep - plan.dep) < 90000)?.vehicleId;
+  const hot = coming.find((b) => mine && b.id === mine) ?? coming.find((b) => b.main) ?? coming[0];
   if (hot) hot.hot = true;
   M.coming = coming.length;
-  const seen = out.filter((b) => !b.line || b.left < TAIL);             // далі — туман
-  return { list: seen, near: coming.filter((b) => b.left < TAIL * 0.8).slice(0, 2) };
+  const seen = out.filter((b) => (b.line ? b.s >= tailFrom(b.way) : M.view.inside(b.lat, b.lon)));   // решта — в тумані
+  const next = coming.filter((b) => b.main && first.get(b.way.routeId) === b.id);
+  for (const b of next) b.next = true;
+  return { list: seen, next };
 }
+
+const showBuses = () => { const b = buses(); M.view.setBuses(b.list, b.next); };
 
 function draw({ fit = false, animate = false } = {}) {
   const v = M.view, s = scene();
   if (!v?.map || !s) return;
   v.setScene(s);
-  const b = T.live ? buses() : { list: [], near: [] };
-  v.setBuses(b.list);
-  if (fit) v.fit(b.near, animate);
+  if (T.live) showBuses();
+  if (fit) v.fit(animate);
 }
 
 export async function mountMap() {
   const el = $("#mapbox");
   if (!el || M.view) return;
-  const view = M.view = new MapView(el, { onPick });
+  const view = M.view = new MapView(el, { onPick, edges: $("#mapedge") });
   M.failed = false;
   const gone = () => M.view !== view;
   try {
@@ -97,7 +109,7 @@ async function refresh() {
   if (document.hidden || !M.view?.map) return;
   await loadLive(M.all);
   if (!M.view?.map || !T.live) return;
-  M.view.setBuses(buses().list);
+  showBuses();
   ui.render();
 }
 
@@ -115,18 +127,16 @@ function status() {
   if (!T.live) return ["wait", "Шукаю автобуси"];
   if (!g?.ok) return ["off", "Без GPS, час за розкладом"];
   if (!M.coming) return ["", "Зараз до тебе ніхто не їде"];
-  return ["", `${M.coming} ${plural(M.coming, "автобус їде", "автобуси їдуть", "автобусів їдуть")} до тебе`];
+  return ["", "Автобуси наживо"];
 }
 
 function board(o) {
-  const live = T.live?.options.find((x) => x.id === o.id);
-  const now = Date.now();
-  const rows = nextByRoute(live?.departures ?? [], o.route_ids, now);
+  const now = Date.now(), rows = nextByRoute(departuresOf(o.id), o.route_ids, now);
   return `<section class="stop-card" data-key="opt-${o.id}">
     <header><span class="bld" aria-label="Корпус ${esc(o.building)}">${esc(o.building)}</span><p><b>${esc(stopName(o.board_stop_id))}</b>${o.alight_stop_id ? `${icon("arrow")}${esc(stopName(o.alight_stop_id))}` : "<span>далі сам</span>"}</p>
       <button class="round small" data-action="opt-edit" data-id="${o.id}" aria-label="Змінити маршрут">${icon("edit")}</button></header>
     ${rows.map(({ routeId, list: [a, b] }) => `<div class="bus-row" data-key="${esc(routeId)}"><span class="no" style="--c:${colorOf(routeId)}">${esc(shortNo(routeId))}</span>
-      ${!T.live ? '<span class="sk sk-text"></span>' : a ? `<p><b class="${a.live ? "live" : ""}">${a.dep - now < 45000 ? "зараз" : `${Math.round((a.dep - now) / 60000)} хв`}</b>${clock(a.dep)}${a.live ? "" : ", за розкладом"}</p>${b ? `<em>далі ${clock(b.dep)}</em>` : ""}` : "<p>найближчим часом немає</p>"}</div>`).join("")}
+      ${!T.live ? '<span class="sk sk-text"></span>' : a ? `<p><b class="${a.live && !a.turn ? "live" : ""}">${a.dep - now < 45000 ? "зараз" : `${Math.round((a.dep - now) / 60000)} хв`}</b>${clock(a.dep)}${a.turn ? ", після розвороту" : a.live ? "" : ", за розкладом"}</p>${b ? `<em>далі ${clock(b.dep)}</em>` : ""}` : "<p>найближчим часом немає</p>"}</div>`).join("")}
   </section>`;
 }
 
@@ -146,7 +156,7 @@ export function renderMap() {
   const list = buildings(), [cls, text] = status();
   return `<header class="top"><h1>Карта</h1>${list.length > 1 ? seg("map-bld", [["", "Усі"], ...list.map((x) => [x, x])], chosen()) : ""}</header>
     <div class="mapwrap${M.failed ? " failed" : ""}" data-key="mapwrap">
-      ${M.failed ? `<div class="empty">${icon("map")}<b>Карта не завантажилась</b><button class="btn soft" data-action="map-retry">Спробувати ще</button></div>` : `<div id="mapbox" class="map" data-key="mapbox" data-keep></div>${mapWait()}`}
+      ${M.failed ? `<div class="empty">${icon("map")}<b>Карта не завантажилась</b><button class="btn soft" data-action="map-retry">Спробувати ще</button></div>` : `<div id="mapbox" class="map" data-key="mapbox" data-keep></div>${mapWait()}<div id="mapedge" class="edges" data-key="mapedge" data-keep></div>`}
       <button class="round map-me" data-action="map-me" aria-label="Показати, де я">${icon("target")}</button>
       <a class="osm" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a>
       ${M.pick ? `<div class="pickbar" data-key="pickbar"><p>${esc(M.pick.label)}</p><button data-action="pick-cancel">Скасувати</button></div>` : ""}
@@ -236,6 +246,7 @@ export const mapActions = {
   "map-bld": (t) => { M.building = t.dataset.v; draw({ fit: true, animate: true }); ui.render(); },
   "map-all": async () => { M.all = !M.all; ui.render(); await refresh(); },
   "map-retry": () => { M.failed = false; ui.render(); mountMap(); },
+  "map-bus": (t) => M.view?.map && M.view.goBus(t.dataset.v),
   "map-me": () => M.view?.map && M.view.locate((c) => {
     if (!c) toast("Не бачу, де ти: дозволь геолокацію");
     else if (!M.view.goTo(c)) toast("Ти далеко від маршруту");

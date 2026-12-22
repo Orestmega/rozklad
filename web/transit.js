@@ -3,6 +3,7 @@ import { sb, kyivToday } from "./core.js";
 import { Line, pickLine } from "./lib/geo.js";
 import { stopShort } from "./lib/week.js";
 import { routeNo } from "./lib/vehicles.js";
+import { matchBuses } from "./lib/runs.js";
 
 export const T = {
   places: [],
@@ -124,6 +125,18 @@ export async function loadLive(all = false) {
   if (error || !data || data.error) return false;
   T.live = data;
   return true;
+}
+
+/** Найближчі відправлення мого варіанта дороги: який саме автобус приїде й коли він справді встигне. */
+let seen = {};
+export function departuresOf(optionId) {
+  const { live, lines } = T;
+  if (seen.live !== live || seen.lines !== lines) seen = { live, lines, by: new Map() };
+  if (!seen.by.has(optionId)) {
+    const o = live?.options.find((x) => x.id === optionId);
+    seen.by.set(optionId, o ? matchBuses(o.departures, live.vehicles, (id) => lines.find((l) => l.optionId === optionId && l.routeId === id), live.now) : []);
+  }
+  return seen.by.get(optionId);
 }
 
 /** Зміни в маршрутах чи місцях: забути старі лінії й прочитати все знову. */

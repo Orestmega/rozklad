@@ -3,6 +3,7 @@ import type { SupabaseClient } from "npm:@supabase/supabase-js@2.120.0";
 import { uaGisProvider } from "./transit-provider.js";
 import { kyivToday } from "./timetable.js";
 import { kyivEpoch, kyivSeconds } from "./kyivtime.js";
+import { carFinder, chainTrips, HORIZON } from "./runs.js";
 
 export const provider = uaGisProvider;
 export const FRESH_SEC = 120;
@@ -58,8 +59,9 @@ export async function buildTransit(admin: SupabaseClient, userId: string, o: Tra
 
   // Прогнози з trip_updates — лише для сьогоднішніх рейсів.
   const rt = new Map<string, Map<string, number>>();
-  if (rtOk && day === today) for (const t of f.trips.trips) {
-    if (!routeIds.includes(t.routeId)) continue;
+  const cars = f.vehicles?.vehicles ?? [], carOf = carFinder(cars);
+  const bus = (tripId: string) => { const c = carOf(tripId); return { vehicleId: c?.id ?? null, turn: c?.turn ?? false }; };
+  if (rtOk && day === today) for (const t of chainTrips(f.trips.trips.filter((x: any) => routeIds.includes(x.routeId)), cars)) {
     rt.set(t.tripId, new Map(t.stops.filter((s: any) => s.time).map((s: any) => [s.stopId, s.time * 1000])));
   }
 
@@ -74,12 +76,13 @@ export async function buildTransit(admin: SupabaseClient, userId: string, o: Tra
       seen.add(s.trip_id);
       const planned = kyivEpoch(day, s.dep_sec);
       const ride = s.arr_sec != null ? (s.arr_sec - s.dep_sec) * 1000 : null;
-      const live = rt.get(s.trip_id)?.get(x.board_stop_id);
-      const liveArr = x.alight_stop_id ? rt.get(s.trip_id)?.get(x.alight_stop_id) : undefined;
+      const ahead = rt.get(s.trip_id), live = ahead?.get(x.board_stop_id);
+      if (!live && ahead?.size && planned < now + HORIZON) continue; // рейс іде наживо, а моєї зупинки попереду вже немає: проїхав раніше
+      const liveArr = x.alight_stop_id ? ahead?.get(x.alight_stop_id) : undefined;
       const dep = live ?? planned;
       deps.push({
         tripId: s.trip_id, route: routeById.get(s.route_id)?.short_name ?? s.route_id, routeId: s.route_id,
-        dep, arr: liveArr ?? (ride != null ? dep + ride : null), planned, source: live ? "gps" : "schedule",
+        dep, arr: liveArr ?? (ride != null ? dep + ride : null), planned, source: live ? "gps" : "schedule", ...(live && bus(s.trip_id)),
         delayMin: live ? Math.round((live - planned) / 60000) : null,
       });
     }
@@ -88,7 +91,7 @@ export async function buildTransit(admin: SupabaseClient, userId: string, o: Tra
       const trip = f.trips.trips.find((t: any) => t.tripId === tripId);
       if (!x.route_ids.includes(trip.routeId)) continue;
       const dep = times.get(x.board_stop_id)!;
-      deps.push({ tripId, route: routeById.get(trip.routeId)?.short_name ?? trip.routeId, routeId: trip.routeId, dep, arr: x.alight_stop_id ? (times.get(x.alight_stop_id) ?? null) : null, planned: null, source: "gps", delayMin: null });
+      deps.push({ tripId, route: routeById.get(trip.routeId)?.short_name ?? trip.routeId, routeId: trip.routeId, dep, arr: x.alight_stop_id ? (times.get(x.alight_stop_id) ?? null) : null, planned: null, source: "gps", ...bus(tripId), delayMin: null });
     }
     const upcoming = deps.filter((d) => d.dep >= now - 60_000).sort((a, b) => a.dep - b.dep).slice(0, o.limit ?? 8);
     return {

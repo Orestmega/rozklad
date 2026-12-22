@@ -64,6 +64,7 @@ export function missed() { keep(null); PL.data = null; ui.render(); loadPlan(); 
 
 const SOURCE = {
   gps: ["GPS", "live"],
+  turn: ["орієнтовно", ""],          // автобус видно, але він спершу розвернеться на кінцевій
   planned: ["за розкладом", ""],
   schedule: ["без GPS, за розкладом", "warn"],
   interval: ["орієнтовно", "warn"],
@@ -105,7 +106,7 @@ function leaveCard() {
   }
   const ph = phase(t, now);
   const [label, at, left] = (HEAD[ph] ?? HEAD.walk2)(t, now);
-  const [src, cls] = SOURCE[t.source === "gps" ? "gps" : t.mode] ?? SOURCE.schedule;
+  const [src, cls] = SOURCE[t.source === "gps" ? (t.turn ? "turn" : "gps") : t.mode] ?? SOURCE.schedule;
   const others = [p?.thisBus, p?.nextBus, p?.lastOk].filter((b, i, a) => b && Math.abs(b.dep - t.dep) > 60000 && a.findIndex((x) => x?.dep === b.dep) === i);
   const moving = ph !== "wait" && ph !== "prepare", early = moving && now < t.dep + 4 * 60000;
   return `<section class="leave" data-key="leave" data-phase="${ph}">

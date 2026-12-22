@@ -9,7 +9,9 @@ const LEAFLET = { js: "https://unpkg.com/leaflet@1.9.4/dist/leaflet-src.esm.js",
 const TILES = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
 const CORRIDOR = 640;       // метрів від маршруту до повного туману
 const CLEAR = 330;          // стільки біля маршруту видно повністю
-export const TAIL = 3000;   // метрів дороги перед моєю зупинкою: звідси підʼїжджає автобус
+const TAIL = 6000;          // метрів дороги перед моєю зупинкою, якою підʼїжджає автобус…
+const TAIL_SIDE = 3000;     // …і те саме для маршрутів «далі сам»
+const APPROACH = 900;       // стільки цієї дороги видно в кадрі одразу
 const POLL = 10000;         // за стільки автобус доїжджає від минулої точки до нової
 
 let L = null;
@@ -24,8 +26,15 @@ async function loadLeaflet() {
   return L;
 }
 
+/** Звідки видно дорогу до моєї зупинки, у метрах лінії. Якщо кінцева трохи далі — від самої кінцевої. */
+export function tailFrom({ board, alight }) {
+  const n = alight == null ? TAIL_SIDE : TAIL;
+  return board < n * 1.2 ? 0 : board - n;
+}
+
 const ll = (p) => [p.lat, p.lon];
 const smooth = (x) => x * x * (3 - 2 * x);
+const inMin = (eta) => (eta == null ? "" : eta <= 0 ? "зараз" : `${eta} хв`);
 
 /** Пішохідний шматок: легка дуга замість лінійки (справжніх стежок не знаємо й не вигадуємо). */
 function arc(a, b) {
@@ -37,10 +46,12 @@ function arc(a, b) {
 }
 
 export class MapView {
-  constructor(el, { onPick } = {}) {
+  constructor(el, { onPick, edges } = {}) {
     this.el = el;
+    this.edges = edges;     // шар поверх карти: автобуси за краєм кадру
     this.onPick = onPick;
     this.buses = new Map();
+    this.next = [];
     this.layers = {};
     this.paths = [];
     this.free = false;      // true — вибір місця: видно все місто
@@ -63,6 +74,11 @@ export class MapView {
     map.on("zoomend moveend", () => this.pickMode === "stop" && this.#pickStops());
     map.on("zoom", () => this.#scale());
     map.on("zoomend", () => this.#place());
+    map.on("movestart", () => this.edges.classList.add("moving"));
+    map.on("moveend", () => {
+      if (this.fitted) { this.fitted = false; this.#place(); }     // масштаб міг лишитися тим самим, а місце — ні
+      this.#edge();
+    });
     this.#scale();
     return this;
   }
@@ -142,7 +158,7 @@ export class MapView {
       if (home && t.boardStop) walks.push(arc(home, t.boardStop));
       if (t.alightStop && t.building) walks.push(arc(t.alightStop, t.building));
     }
-    const tails = lines.map((x) => x.line.slice(x.board - TAIL, x.board));
+    const tails = lines.map((x) => x.line.slice(tailFrom(x), x.board));
     const rides = lines.filter((x) => x.alight != null).map((x) => x.line.slice(x.board, x.alight));
     this.paths = [...tails, ...rides, ...walks];
 
@@ -204,13 +220,13 @@ export class MapView {
       el.style.setProperty("--oy", `${o[1].toFixed(0)}px`);
       return box(q.add(o), 34, 34);
     }).concat(this.labels.map((l) => box(px(ll(l.p)), 22, 22)));
-    const way = this.dots.map(px), size = map.getSize();
+    const way = this.dots.map(px), size = map.getSize(), rim = size.x * 0.08;    // біля країв карта блідне
     const best = (spots, limit = Infinity) => {
       let win = null;
       for (const r of spots) {
         const hard = taken.reduce((n, t) => n + over(r, t) * 3, 0);
         const cost = hard + way.filter((q) => q.x > r[0] - 3 && q.x < r[2] + 3 && q.y > r[1] - 3 && q.y < r[3] + 3).length * 90
-          + (Math.max(0, 14 - r[0]) + Math.max(0, r[2] - size.x + 14)) * 90       // не за край екрана
+          + (Math.max(0, rim - r[0]) + Math.max(0, r[2] - size.x + rim)) * 90     // не за край екрана
           + (Math.max(0, size.y * 0.07 - r[1]) + Math.max(0, r[3] - size.y * 0.93)) * 40;   // і не в туман згори та знизу
         if (!win || cost < win.cost - 20) win = { r, cost, hard };
       }
@@ -222,7 +238,11 @@ export class MapView {
       // Найкраще рівно згори, праворуч, ліворуч чи знизу; коли тісно — навскіс, починаючи від зупинки.
       const q = px(ll(p)), w = el.offsetWidth, h = el.offsetHeight, g = 15;
       const spots = [[-w / 2, -g - h], [g, -h / 2], [-g - w, -h / 2], [-w / 2, g], [2, -g - h], [-2 - w, -g - h], [2, g], [-2 - w, g], [g, -h], [g, 0], [-g - w, -h], [-g - w, 0]];
-      const r = best(spots.map(([x, y]) => [q.x + x, q.y + y, q.x + x + w, q.y + y + h]));
+      const seen = q.x > 0 && q.x < size.x;
+      const r = best(spots.map(([x, y]) => {
+        const l = seen ? Math.max(rim, Math.min(size.x - w - rim, q.x + x)) : q.x + x;    // біля краю підпис відсувається всередину
+        return [l, q.y + y, l + w, q.y + y + h];
+      }));
       el.style.translate = `${(r[0] - q.x).toFixed(0)}px ${(r[1] - q.y).toFixed(0)}px`;
     }
     const vz = parseFloat(this.el.style.getPropertyValue("--vz")) || 1;
@@ -235,16 +255,17 @@ export class MapView {
     }
   }
 
-  /** Показує мій шлях цілком; near — автобуси, що вже близько (щоб було видно, звідки вони їдуть). */
-  fit(near = [], animate = false) {
+  /** Показує мій шлях цілком і трохи дороги перед зупинкою: звідти приїде автобус. */
+  fit(animate = false) {
     const s = this.scene;
     if (!s) return;
     const map = this.map;
     map.setMaxBounds(null);
     map.setMinZoom(0);
-    const pts = [s.home, ...s.trips.flatMap((t) => [t.building, t.boardStop, t.alightStop]), ...near].filter(Boolean).map(ll);
-    for (const x of s.lines) if (x.alight != null) pts.push(...x.line.slice(x.board, x.alight));
+    const pts = [s.home, ...s.trips.flatMap((t) => [t.building, t.boardStop, t.alightStop])].filter(Boolean).map(ll);
+    for (const x of s.lines) if (x.alight != null) pts.push(...x.line.slice(x.board - APPROACH, x.alight));
     if (!pts.length) return;
+    this.fitted = true;
     const opt = { paddingTopLeft: [40, 52], paddingBottomRight: [40, 40], maxZoom: 15.5 };
     if (animate && !reduceMotion.matches) map.flyToBounds(pts, { ...opt, duration: 0.7 }); else map.fitBounds(pts, { ...opt, animate: false });
     const all = L.latLngBounds(this.dots);
@@ -252,16 +273,17 @@ export class MapView {
     this.lim = setTimeout(() => {
       if (!this.map || this.free) return;
       map.setMinZoom(Math.min(map.getBoundsZoom(all), map.getZoom()) - 0.25);
-      map.setMaxBounds(all.pad(0.18));
+      map.setMaxBounds(all.pad(0.18).extend(map.getBounds()));     // разом із цим кадром, щоб карта не поїхала сама
     }, animate ? 900 : 0);
   }
 
   // ---------- Автобуси ----------
   /**
-   * list: [{ id, no, kind, color, line, s, lat, lon, bearing, speed, fresh, eta, hot, dim }].
-   * line + s — автобус тримається дороги; без line їде навпростець.
+   * list: [{ id, no, kind, color, line, s, lat, lon, bearing, speed, fresh, eta, hot, dim, turn, next }].
+   * line + s — автобус тримається дороги; без line їде навпростець. turn — ще розвернеться на кінцевій.
+   * next: найближчі автобуси [{ id, no, color, eta, way, s }] — їх видно завжди, хоч би міткою на краю кадру.
    */
-  setBuses(list) {
+  setBuses(list, next = []) {
     const now = performance.now();
     const seen = new Set();
     for (const v of list) {
@@ -269,7 +291,7 @@ export class MapView {
       let b = this.buses.get(v.id);
       if (b && b.line !== v.line) { this.#drop(v.id); b = null; }
       if (!b) {
-        const m = L.marker([v.lat, v.lon], { icon: L.divIcon({ className: "bus", iconSize: [0, 0], html: `<i class="shade"></i><span class="body">${vehicleSvg(v.kind)}</span><b class="tag"><em></em><u></u></b>` }), keyboard: false, interactive: false }).addTo(this.layers.buses);
+        const m = L.marker([v.lat, v.lon], { icon: L.divIcon({ className: "bus", iconSize: [0, 0], html: `<i class="shade"></i><span class="body">${vehicleSvg(v.kind)}</span><b class="tag"><em></em>${icon("turn")}<u></u></b>` }), keyboard: false, interactive: false }).addTo(this.layers.buses);
         b = { m, line: v.line, s: v.s, s0: v.s, s1: v.s, p: [v.lat, v.lon], p0: [v.lat, v.lon], p1: [v.lat, v.lon], h: v.bearing ?? 0, h1: v.bearing ?? 0, t0: now, el: m.getElement() };
         b.body = b.el.querySelector(".body");
         this.buses.set(v.id, b);
@@ -286,15 +308,76 @@ export class MapView {
       b.el.classList.toggle("hot", !!v.hot);
       b.hot = v.hot ? 1 : 0;
       b.el.classList.toggle("dim", !!v.dim);
+      b.el.classList.toggle("turn", !!v.turn);
+      b.el.classList.toggle("next", !!v.next);
       b.m.setZIndexOffset(v.hot ? 1200 : v.dim ? 600 : 900);
       b.el.querySelector("em").textContent = v.no;
-      const eta = v.eta == null ? "" : v.eta <= 0 ? "зараз" : `${v.eta} хв`;
-      const u = b.el.querySelector("u");
+      const u = b.el.querySelector("u"), eta = inMin(v.eta);
       if (u.textContent !== eta) u.textContent = eta;
     }
     for (const id of [...this.buses.keys()]) if (!seen.has(id)) this.#drop(id);
+    this.next = next;
     this.#place();
+    this.#edge();
     if (!this.raf) this.#run();
+  }
+
+  /** Найближчий автобус, якого в кадрі немає: мітка на краю, там, де його дорога виходить на екран. */
+  #edge() {
+    const map = this.map, box = this.edges;
+    if (!map || !box) return;
+    box.classList.remove("moving");
+    const size = map.getSize(), mx = size.x * 0.05, my = size.y * 0.09;
+    const px = (p) => map.latLngToContainerPoint(p);
+    const inside = (q) => q.x > mx && q.x < size.x - mx && q.y > my && q.y < size.y - my;
+    const base = this.el.getBoundingClientRect();
+    const taken = [...this.el.querySelectorAll(".pin b, .pin i, .pin.stop span, .bus .tag")].map((e) => { const r = e.getBoundingClientRect(); return [r.left - base.left, r.top - base.top, r.right - base.left, r.bottom - base.top]; });
+    const keep = new Set();
+    for (const v of this.pickMode ? [] : this.next) {
+      const b = this.buses.get(v.id), at = b && px(b.p);
+      if (at && at.x > 6 && at.x < size.x - 6 && at.y > my / 2 && at.y < size.y - my / 2) continue;     // його й так видно
+      const from = tailFrom(v.way), start = v.turn ? from : Math.max(from, v.s);
+      let q = null;
+      for (let s = start; s <= v.way.board && !q; s += 60) { const c = px(ll(v.way.line.at(s))); if (inside(c)) q = c; }
+      const far = at ?? px(ll(v.way.line.at(start)));
+      q ??= L.point(Math.max(mx, Math.min(size.x - mx, far.x)), Math.max(my, Math.min(size.y - my, far.y)));
+      let el = [...box.children].find((e) => e.dataset.v === String(v.id));
+      const fresh = !el;
+      if (fresh) {
+        el = document.createElement("button");
+        el.className = "edge"; el.dataset.v = v.id; el.dataset.action = "map-bus";
+        el.innerHTML = `<i></i><em></em>${icon("turn")}<u></u>`;
+        box.append(el);
+      }
+      keep.add(el);
+      const eta = inMin(v.eta), dx = far.x - q.x, dy = far.y - q.y;
+      el.querySelector("em").textContent = v.no;
+      el.querySelector("u").textContent = eta;
+      el.setAttribute("aria-label", `Автобус ${v.no}: ${eta || "їде"}${v.turn ? ", ще розвернеться на кінцевій" : ""}. Показати на карті`);
+      el.style.setProperty("--c", v.color);
+      el.style.setProperty("--a", `${Math.round(Math.atan2(dy, dx) / (Math.PI / 2)) * 90}deg`);
+      el.classList.toggle("right", dx > Math.abs(dy));
+      el.classList.toggle("turn", !!v.turn);
+      el.classList.toggle("here", Math.hypot(dx, dy) < 24);      // дорога починається просто тут: стрілка ні до чого
+      const w = el.offsetWidth, h = el.offsetHeight, x = Math.max(10, Math.min(size.x - w - 10, q.x - w / 2));
+      let win = null;
+      for (const k of [0, -1, 1, -2, 2, -3, 3]) {
+        const y = Math.max(my / 2, Math.min(size.y - h - my / 2, q.y - h / 2 + k * (h + 5))), r = [x, y, x + w, y + h];
+        const cost = Math.abs(k) * 60 + taken.reduce((n, t) => n + Math.max(0, Math.min(r[2], t[2]) - Math.max(r[0], t[0])) * Math.max(0, Math.min(r[3], t[3]) - Math.max(r[1], t[1])), 0);
+        if (!win || cost < win.cost) win = { r, cost };
+      }
+      taken.push(win.r);
+      if (fresh) el.style.transition = "none";       // нова мітка зʼявляється одразу на місці
+      el.style.translate = `${win.r[0].toFixed(0)}px ${win.r[1].toFixed(0)}px`;
+      if (fresh) { el.offsetWidth; el.style.transition = ""; }
+    }
+    for (const el of [...box.children]) if (!keep.has(el)) el.remove();
+  }
+
+  /** До автобуса, якого не видно в кадрі. */
+  goBus(id) {
+    const v = this.next.find((x) => String(x.id) === id), b = this.buses.get(v?.id);
+    if (v) this.map.flyTo(b ? b.p : ll(v.way.line.at(tailFrom(v.way))), this.map.getZoom(), { duration: reduceMotion.matches ? 0 : 0.6 });
   }
 
   #drop(id) {

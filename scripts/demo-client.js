@@ -54,7 +54,11 @@ db.gtfs_routes = G.routes; db.gtfs_stops = G.stops; db.gtfs_shapes = G.shapes; d
 const name = new Map(G.routes.map((r) => [r.route_id, r.short_name]));
 const lines = G.shapes.map((s) => { const t = G.trips.find((x) => x.shape_id === s.shape_id); return { ...s, t, line: new Line(s.coords), stops: G.times.filter((x) => x.trip_id === t.trip_id).map((x) => x.stop_id) }; });
 const SPEED = 5.2;
-const fleet = lines.flatMap((l, k) => Array.from({ length: Math.round(l.line.length / 2700) }, (_, i) => ({ id: `${l.shape_id}-${i}`, l, s0: i * 2700 + ((k * 731) % 1900) })));
+// А53 ходить рідко, і його кінцева близько: наступний автобус зазвичай іще їде туди, щоб розвернутися. А37 — рідко й здалеку.
+const GAP = { 2464: 7000, 126: 9400 };
+const fleet = lines.flatMap((l, k) => { const gap = GAP[l.route_id] ?? 2700; return Array.from({ length: Math.round(l.line.length / gap) }, (_, i) => ({ id: `${l.shape_id}-${i}`, l, s0: i * gap + ((k * 731) % 1900) })); });
+// Рейс, як у міста: машина_коло_напрямок. Наступний рейс тієї самої машини їде назад.
+const tripId = (b, next = false) => { const n = 900 + fleet.indexOf(b), d = b.l.t.direction_id; return next ? `${n}_${d ? 2 : 1}_${d ? 0 : 1}` : `${n}_1_${d}`; };
 const at = (b, t) => { const s = (b.s0 + ((t - now0) / 1000) * SPEED) % b.l.line.length; return s + Math.sin(s / 160) * 24; };
 const jitter = () => (Math.random() - 0.5) * 0.00009;
 const step = () => Math.floor(Date.now() / 10000) * 10000;
@@ -63,7 +67,7 @@ function vehicles(all) {
   const t = step();
   return fleet.map((b) => {
     const p = b.l.line.at(at(b, t));
-    return { id: b.id, tripId: b.id, routeId: b.l.route_id, directionId: b.l.t.direction_id, lat: p.lat + jitter(), lon: p.lon + jitter(), bearing: p.heading, speed: SPEED, route: name.get(b.l.route_id), fresh: !b.id.endsWith("-3"), age: 6, mine: true };
+    return { id: b.id, tripId: tripId(b), routeId: b.l.route_id, directionId: b.l.t.direction_id, lat: p.lat + jitter(), lon: p.lon + jitter(), bearing: p.heading, speed: SPEED, route: name.get(b.l.route_id), fresh: !b.id.endsWith("-3"), age: 6, mine: true };
   }).concat(all ? lines.slice(0, 3).map((l, i) => { const p = l.line.at(l.line.length * 0.6 + i * 700); return { id: "x" + i, tripId: null, routeId: "0", directionId: 0, lat: p.lat + 0.0012, lon: p.lon, bearing: 40, speed: 0, route: ["Т02", "Тр22", "А10"][i], fresh: true, age: 9, mine: false }; }) : []);
 }
 
@@ -73,9 +77,11 @@ function departures(o, from, to) {
     const p = pickLine(lines.filter((l) => l.route_id === id), stop.get(o.board_stop_id), o.alight_stop_id && stop.get(o.alight_stop_id));
     if (!p) continue;
     const ride = p.alight ? ((p.alight - p.board) / 4.6) * 1000 : null;
-    const live = fleet.filter((b) => b.l.shape_id === p.shape.shape_id).map((b) => ({ b, left: p.board - at(b, t) })).filter((x) => x.left > 0 && x.left < 9000).sort((a, b) => a.left - b.left);
+    const live = fleet.filter((b) => b.l.route_id === id)
+      .map((b) => ({ b, left: p.board - at(b, t) + (b.l.shape_id === p.shape.shape_id ? 0 : b.l.line.length) }))   // зворотні спершу доїдуть до кінцевої
+      .filter((x) => x.left > 0 && x.left < 9000).sort((a, b) => a.left - b.left);
     let last = t;
-    for (const { b, left } of live) { last = t + (left / SPEED) * 1000; out.push({ tripId: b.id, route: name.get(id), routeId: id, dep: last, arr: ride && last + ride, planned: last - MIN, source: "gps" }); }
+    for (const { b, left } of live) { last = t + (left / SPEED) * 1000; out.push({ tripId: tripId(b, b.l.shape_id !== p.shape.shape_id), route: name.get(id), routeId: id, dep: last, arr: ride && last + ride, planned: last - MIN, source: "gps", turn: b.l.shape_id !== p.shape.shape_id }); }
     for (let d = last + 9 * MIN; d < to; d += 9 * MIN) out.push({ tripId: "s" + d, route: name.get(id), routeId: id, dep: d, arr: ride && d + ride, planned: d, source: "schedule" });
   }
   return out.filter((d) => d.dep >= from && d.dep <= to).sort((a, b) => a.dep - b.dep);

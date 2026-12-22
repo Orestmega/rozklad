@@ -20,6 +20,13 @@ test("поїздка: висадка = прихід мінус дорога пі
   assert.equal(tripFrom(data(bus(60), { status: "nodata" }), opt), null);
 });
 
+test("автобус, що ще має розвернутися, позначено і в поїздці, і в найближчих відправленнях", () => {
+  assert.equal(tripFrom(data(bus(60, { turn: true })), opt).turn, true);
+  assert.equal(tripFrom(data(bus(60)), opt).turn, false);
+  const [{ list }] = nextByRoute([{ routeId: "r1", dep: at(5), source: "gps", turn: false }, { routeId: "r1", dep: at(20), source: "gps", turn: true }], ["r1"], at(0));
+  assert.deepEqual(list.map((x) => [x.live, x.turn]), [[true, false], [true, true]]);
+});
+
 test("етапи й місця на лінії", () => {
   const t = tripFrom(data(bus(60)), opt);
   assert.equal(phase(t, at(0)), "wait");
