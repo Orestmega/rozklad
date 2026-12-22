@@ -110,7 +110,9 @@ function saveSoon() {
 const minutesRow = (f, title, sub = "хвилин") => `<div class="row"><p><b>${title}</b><small>${sub}</small></p>${stepper("minutes", f, values()[f])}</div>`;
 
 // ---------- Віджет ----------
-const W = { tokens: null, fresh: null };
+const W = { tokens: null, fresh: null, code: null };
+/** Код беремо наперед: iPhone дозволяє копіювати лише одразу після дотику, поки ще нічого не завантажується. */
+const loadCode = () => fetch("widget/rozklad-widget.js", { cache: "no-cache" }).then((r) => (r.ok ? r.text() : null)).then((x) => { W.code = x ?? W.code; }, () => {});
 export async function loadTokens() {
   const { data } = await sb.from("widget_tokens").select("id,label,created_at,last_used_at").is("revoked_at", null).order("created_at");
   W.tokens = data ?? [];
@@ -133,7 +135,7 @@ function widgetSheet() {
   return `<h2>Віджет на iPhone</h2>
     <ol class="steps">
       <li><p>Встанови <b>Scriptable</b> з App Store</p></li>
-      <li><p>Скопіюй код і встав у новий скрипт</p><button class="btn soft" data-action="widget-copy">${icon("code")}Скопіювати код</button></li>
+      <li><p>Скопіюй код тут, на телефоні, і встав у порожній скрипт. Останній рядок має бути «// Кінець»</p><button class="btn soft" data-action="widget-copy">${icon("code")}Скопіювати код</button></li>
       <li><p>${W.fresh ? "Встав цей токен, коли скрипт попросить. Показую один раз" : "Створи токен: скрипт попросить його під час першого запуску"}</p>
         ${W.fresh ? `<div class="token" data-key="token">${esc(W.fresh)}</div><button class="btn soft" data-key="copy" data-action="token-copy">${icon("check")}Скопіювати токен</button>` : `<button class="btn soft" data-key="new" data-action="token-new">${icon("plus")}Створити токен</button>`}</li>
       <li><p>Додай віджет Scriptable на головний екран і вибери цей скрипт</p></li>
@@ -187,10 +189,11 @@ export const settingsActions = {
     saveSoon();
   },
   subgroup: (t) => { S.settings = { ...S.settings, subgroup: Number(t.dataset.v) }; saveSoon(); },
-  "widget-open": () => { openSheet(widgetSheet, () => { W.fresh = null; }); loadTokens(); },
-  "widget-copy": async () => {
-    const code = await fetch("widget/rozklad-widget.js", { cache: "no-cache" }).then((r) => (r.ok ? r.text() : null)).catch(() => null);
-    code ? copy(code, "Код скопійовано") : toast("Не вдалося завантажити код");
+  "widget-open": () => { openSheet(widgetSheet, () => { W.fresh = null; }); loadTokens(); loadCode(); },
+  "widget-copy": () => {
+    if (W.code) return copy(W.code, "Код скопійовано повністю");
+    toast("Код ще завантажується, натисни ще раз");
+    loadCode();
   },
   "token-new": newToken,
   "token-copy": () => copy(W.fresh, "Токен скопійовано"),

@@ -262,3 +262,4 @@ if (!config.runsInWidget) {
   Script.setWidget(build(res, config.widgetFamily ?? "medium"));
   Script.complete();
 }
+// Кінець
