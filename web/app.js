@@ -9,6 +9,7 @@ import { renderWeek, jumpTo, jumpNew, trackScroll } from "./week-view.js";
 import { renderMap, mountMap, unmountMap, mapActions, addRoute } from "./map-view.js";
 import { renderSettings, settingsActions, refreshPush, loadTokens } from "./settings.js";
 import { T, loadConfig } from "./transit.js";
+import { checkUpdate } from "./update.js";
 
 const TABS = ["today", "week", "map", "settings"];
 const CACHE_KEY = "rozklad-cache-v2";
@@ -222,6 +223,7 @@ addEventListener("scroll", () => {
 }, { passive: true });
 document.addEventListener("visibilitychange", () => {
   if (document.hidden || !S.session) return;
+  checkUpdate();
   loadData();
   if (S.tab === "today") watchToday(true);
 });
