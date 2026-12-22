@@ -12,6 +12,7 @@ const CLEAR = 330;          // стільки біля маршруту видн
 const TAIL = 6000;          // метрів дороги перед моєю зупинкою, якою підʼїжджає автобус…
 const TAIL_SIDE = 3000;     // …і те саме для маршрутів «далі сам»
 const APPROACH = 900;       // стільки цієї дороги видно в кадрі одразу
+const ROAD = 60;            // крок точок уздовж дороги, коли шукаємо місце для підпису
 const POLL = 10000;         // за стільки автобус доїжджає від минулої точки до нової
 
 let L = null;
@@ -34,6 +35,7 @@ export function tailFrom({ board, alight }) {
 
 const ll = (p) => [p.lat, p.lon];
 const smooth = (x) => x * x * (3 - 2 * x);
+const over = (a, b) => Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));     // спільна площа двох прямокутників
 const inMin = (eta) => (eta == null ? "" : eta <= 0 ? "зараз" : `${eta} хв`);
 
 /** Пішохідний шматок: легка дуга замість лінійки (справжніх стежок не знаємо й не вигадуємо). */
@@ -61,11 +63,13 @@ export class MapView {
     await loadLeaflet();
     const map = this.map = L.map(this.el, {
       zoomControl: false, attributionControl: false, center: [49.832, 23.995], zoom: 13,
-      zoomSnap: 0.25, wheelPxPerZoomLevel: 110, maxBoundsViscosity: 0.9, bounceAtZoomLimits: false,
+      zoomSnap: 0, wheelPxPerZoomLevel: 110, maxBoundsViscosity: 0.9, bounceAtZoomLimits: false,
     });
     const view = this;
     const Near = L.TileLayer.extend({
       _isValidTile(c) { return L.TileLayer.prototype._isValidTile.call(this, c) && view.#near(this._tileCoordsToBounds(c)); },
+      // Довантажує те, чого бракує. redraw() тут не годиться: за дробового масштабу він просить плитки, яких не існує, і карта порожніє.
+      refresh() { this._update(); },
     });
     this.tiles = new Near(TILES, { maxZoom: 19, detectRetina: true, keepBuffer: 1 }).addTo(map);
     this.#fog();
@@ -162,12 +166,13 @@ export class MapView {
     const rides = lines.filter((x) => x.alight != null).map((x) => x.line.slice(x.board, x.alight));
     this.paths = [...tails, ...rides, ...walks];
 
-    // Точки кожні ~200 м: за ними вирішуємо, які плитки потрібні.
-    this.dots = this.paths.flatMap((p) => p.flatMap((c, i) => {
+    const along = (step) => this.paths.flatMap((p) => p.flatMap((c, i) => {
       if (!i) return [c];
-      const a = p[i - 1], n = Math.ceil(metres(a, c) / 200);
+      const a = p[i - 1], n = Math.ceil(metres(a, c) / step);
       return Array.from({ length: n }, (_, k) => [a[0] + ((c[0] - a[0]) * (k + 1)) / n, a[1] + ((c[1] - a[1]) * (k + 1)) / n]);
     }));
+    this.dots = along(200);     // за цими точками вирішуємо, які плитки потрібні
+    this.road = along(ROAD);    // а за цими — чи не ляже підпис на дорогу
 
     const add = (pts, cls, weight, extra = {}) => L.polyline(pts, { className: cls, weight, lineCap: "round", lineJoin: "round", interactive: false, noClip: true, smoothFactor: 1, ...extra }).addTo(g);
     for (const p of tails) add(p, "ln-tail", 4);
@@ -191,11 +196,11 @@ export class MapView {
       ...trips.filter((t) => t.building).map((t) => ({ p: t.building, stop: t.alightStop, el: pin(t.building, "bld", `<b>${esc(t.building.code)}</b>`, 300).getElement() })),
     ].filter(Boolean);
     this.labels = [
-      ...boards.map((t) => ({ p: t.boardStop, el: pin(t.boardStop, "stop board", `<i></i><span>${esc(t.boardStop.name)}<small>${t.walkTo} хв пішки</small></span>`, 500).getElement().querySelector("span") })),
+      ...boards.map((t) => ({ p: t.boardStop, el: pin(t.boardStop, "stop board", `<i></i><span>${esc(t.boardStop.name)}${boards.length > 1 ? "" : `<small>${t.walkTo} хв пішки</small>`}</span>`, 500).getElement().querySelector("span") })),
       ...alights.map((t) => ({ p: t.alightStop, el: pin(t.alightStop, "stop", `<i></i><span>${esc(t.alightStop.name)}</span>`).getElement().querySelector("span") })),
     ];
 
-    this.tiles.redraw();
+    this.tiles.refresh();
     this.#drawFog();
     this.#place();
     if (!reduceMotion.matches) for (const p of this.el.querySelectorAll(".ln-ride")) {
@@ -204,55 +209,76 @@ export class MapView {
     }
   }
 
-  /** Підписи зупинок і автобусів стають туди, де найменше закривають. */
+  /**
+   * Підписи зупинок і номери автобусів стають туди, де найменше закривають: спершу дім і корпуси, потім зупинки, одне одного й дорогу.
+   * Рахується разом, тож підпис поступається місцем автобусу, що проїжджає, але без потреби не рухається.
+   */
   #place() {
     const map = this.map, s = this.scene;
     if (!map || !s || !this.labels) return;
     const px = (p) => map.latLngToContainerPoint(p);
-    const box = (q, w, h) => [q.x - w / 2, q.y - h / 2, q.x + w / 2, q.y + h / 2];
-    const over = (a, b) => Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
+    const box = (q, w, h, weight) => [q.x - w / 2, q.y - h / 2, q.x + w / 2, q.y + h / 2, weight];      // weight — наскільки шкода це закрити
+    const hidden = (r, list) => list.reduce((n, t) => n + over(r, t) * t[4], 0);
+    const vz = parseFloat(this.el.style.getPropertyValue("--vz")) || 1;
     // Дім і корпус здалеку злипаються зі своєю зупинкою: відсуваємо значок від неї.
-    const taken = this.marks.map(({ p, stop, el }) => {
+    const fixed = this.marks.map(({ p, stop, el }) => {
       const q = px(ll(p)), z = stop ? px(ll(stop)) : q.add([0, -99]);
       const dx = q.x - z.x, dy = q.y - z.y, d = Math.hypot(dx, dy), k = d < 32 ? 32 - d : 0;
       const o = [(d ? dx / d : 0) * k, (d ? dy / d : 1) * k];
       el.style.setProperty("--ox", `${o[0].toFixed(0)}px`);
       el.style.setProperty("--oy", `${o[1].toFixed(0)}px`);
-      return box(q.add(o), 34, 34);
-    }).concat(this.labels.map((l) => box(px(ll(l.p)), 22, 22)));
-    const way = this.dots.map(px), size = map.getSize(), rim = size.x * 0.08;    // біля країв карта блідне
-    const best = (spots, limit = Infinity) => {
-      let win = null;
-      for (const r of spots) {
-        const hard = taken.reduce((n, t) => n + over(r, t) * 3, 0);
-        const cost = hard + way.filter((q) => q.x > r[0] - 3 && q.x < r[2] + 3 && q.y > r[1] - 3 && q.y < r[3] + 3).length * 90
-          + (Math.max(0, rim - r[0]) + Math.max(0, r[2] - size.x + rim)) * 90     // не за край екрана
-          + (Math.max(0, size.y * 0.07 - r[1]) + Math.max(0, r[3] - size.y * 0.93)) * 40;   // і не в туман згори та знизу
-        if (!win || cost < win.cost - 20) win = { r, cost, hard };
-      }
-      if (win.hard > limit) return null;     // чужий підпис важливіший за номер далекого автобуса
-      taken.push(win.r);
-      return win.r;
-    };
-    for (const { p, el } of this.labels) {
-      // Найкраще рівно згори, праворуч, ліворуч чи знизу; коли тісно — навскіс, починаючи від зупинки.
-      const q = px(ll(p)), w = el.offsetWidth, h = el.offsetHeight, g = 15;
-      const spots = [[-w / 2, -g - h], [g, -h / 2], [-g - w, -h / 2], [-w / 2, g], [2, -g - h], [-2 - w, -g - h], [2, g], [-2 - w, g], [g, -h], [g, 0], [-g - w, -h], [-g - w, 0]];
-      const seen = q.x > 0 && q.x < size.x;
-      const r = best(spots.map(([x, y]) => {
-        const l = seen ? Math.max(rim, Math.min(size.x - w - rim, q.x + x)) : q.x + x;    // біля краю підпис відсувається всередину
-        return [l, q.y + y, l + w, q.y + y + h];
+      return box(q.add(o), 34, 34, 9);
+    }).concat(this.labels.map((l) => box(px(ll(l.p)), 22, 22, 5)));
+    const cars = [...this.buses.values()].map((b) => {
+      const at = b.line?.at((b.s + b.s1) / 2), q = px(at ? ll(at) : b.p);        // за ці секунди він проїде далі: беремо середину
+      const a = ((at?.heading ?? b.h1) * Math.PI) / 180, sin = Math.abs(Math.sin(a)), cos = Math.abs(Math.cos(a));
+      const x = (sin * 25 + cos * 11) * vz, y = (cos * 25 + sin * 11) * vz;
+      fixed.push(box(q, x * 2, y * 2, 2));
+      return { of: b, el: b.el.querySelector(".tag"), q, gx: x + 4, gy: y + 4, stay: 80, far: 300, weak: !b.rank };
+    });
+    const size = map.getSize(), rim = size.x * 0.05;    // біля країв карта блідне
+    const road = this.road.map(px).filter((q) => q.x > 0 && q.y > 0 && q.x < size.x && q.y < size.y);
+    // Найкраще рівно згори, праворуч, ліворуч чи знизу; коли тісно — навскіс, а коли зовсім тісно — на рядок далі.
+    const around = (w, h, x, y) => [[-w / 2, -y - h], [x, -h / 2], [-x - w, -h / 2], [-w / 2, y], [2, -y - h], [-2 - w, -y - h], [2, y], [-2 - w, y], [x, -h], [x, 0], [-x - w, -h], [-x - w, 0]];
+    const items = [...this.labels.map((l) => ({ of: l, el: l.el, q: px(ll(l.p)), gx: 15, gy: 15, stay: 400, far: 120 })), ...cars].map((it) => {
+      const { q, gx, gy } = it, w = it.el.offsetWidth, h = it.el.offsetHeight, seen = q.x > 0 && q.x < size.x;
+      const spots = [...around(w, h, gx, gy), ...around(w, h, gx + 18, gy + 18)].map(([x, y], i) => {
+        const l = seen ? Math.max(rim, Math.min(size.x - w - rim, q.x + x)) : q.x + x;    // біля краю напис відсувається всередину
+        const r = [l, q.y + y, l + w, q.y + y + h, 4];
+        const cost = i * 6 + (i > 11 ? it.far : 0) - (i === it.of.spot ? it.stay : 0) + hidden(r, fixed)
+          + road.filter((c) => c.x > r[0] - 3 && c.x < r[2] + 3 && c.y > r[1] - 3 && c.y < r[3] + 3).length * 27
+          + (Math.max(0, size.y * 0.07 - r[1]) + Math.max(0, r[3] - size.y * 0.93)) * 40;    // не в туман згори та знизу
+        return { r, i, cost };
+      });
+      return { ...it, spots };
+    });
+    // Спершу кожен обирає сам, потім — парами: так двоє, що заважають одне одному, розходяться. Номери далеких автобусів — останні.
+    const main = items.filter((x) => !x.weak);
+    const price = (c, skip) => c.cost + main.reduce((n, o) => (o.at && !skip.includes(o) ? n + over(c.r, o.at.r) * 4 : n), 0);
+    const choose = (x) => { let min = Infinity; for (const c of x.spots) { const v = price(c, [x]); if (v < min) { min = v; x.at = c; } } return min; };
+    main.forEach(choose);
+    for (let n = 0, moved = true; moved && n < 5; n++) {
+      moved = false;
+      main.forEach((a, k) => main.slice(k + 1).forEach((b) => {
+        const two = [a, b], options = b.spots.map((d) => [d, price(d, two)]);
+        let min = price(a.at, two) + price(b.at, two) + over(a.at.r, b.at.r) * 4 - 1;
+        for (const c of a.spots) {
+          const own = price(c, two);
+          for (const [d, v] of options) {
+            const sum = own + v + over(c.r, d.r) * 4;
+            if (sum < min) { min = sum; [a.at, b.at] = [c, d]; moved = true; }
+          }
+        }
       }));
-      el.style.translate = `${(r[0] - q.x).toFixed(0)}px ${(r[1] - q.y).toFixed(0)}px`;
     }
-    const vz = parseFloat(this.el.style.getPropertyValue("--vz")) || 1;
-    for (const b of [...this.buses.values()].sort((x, y) => y.hot - x.hot)) {
-      const q = px(b.p), a = (b.h * Math.PI) / 180, el = b.el.querySelector(".tag");
-      const up = (Math.abs(Math.cos(a)) * 24 + Math.abs(Math.sin(a)) * 10) * vz + 5, w = el.offsetWidth, h = 22;
-      b.el.style.setProperty("--up", `${up.toFixed(0)}px`);
-      const r = best([[q.x - w / 2, q.y - up - h, q.x + w / 2, q.y - up], [q.x - w / 2, q.y + up, q.x + w / 2, q.y + up + h]], b.hot ? Infinity : 500);
-      el.dataset.side = !r ? "none" : r[1] < q.y ? "top" : "bottom";
+    for (const x of items) {
+      x.off = !!x.weak && choose(x) > 500;      // чужий підпис важливіший
+      x.of.spot = x.at.i;
+      x.el.classList.toggle("off", x.off);
+      x.el.style.translate = `${(x.at.r[0] - x.q.x).toFixed(0)}px ${(x.at.r[1] - x.q.y).toFixed(0)}px`;
+      if (x.weak && !x.off) main.push(x);
     }
+    this.room = { taken: [...fixed, ...main.map((x) => x.at.r)], at: map.containerPointToLayerPoint([0, 0]) };
   }
 
   /** Показує мій шлях цілком і трохи дороги перед зупинкою: звідти приїде автобус. */
@@ -306,7 +332,7 @@ export class MapView {
       b.el.style.setProperty("--c", v.color);
       b.el.classList.toggle("stale", !v.fresh);
       b.el.classList.toggle("hot", !!v.hot);
-      b.hot = v.hot ? 1 : 0;
+      b.rank = v.hot ? 2 : v.next ? 1 : 0;
       b.el.classList.toggle("dim", !!v.dim);
       b.el.classList.toggle("turn", !!v.turn);
       b.el.classList.toggle("next", !!v.next);
@@ -327,11 +353,12 @@ export class MapView {
     const map = this.map, box = this.edges;
     if (!map || !box) return;
     box.classList.remove("moving");
+    if (!this.room) return;
     const size = map.getSize(), mx = size.x * 0.05, my = size.y * 0.09;
     const px = (p) => map.latLngToContainerPoint(p);
     const inside = (q) => q.x > mx && q.x < size.x - mx && q.y > my && q.y < size.y - my;
-    const base = this.el.getBoundingClientRect();
-    const taken = [...this.el.querySelectorAll(".pin b, .pin i, .pin.stop span, .bus .tag")].map((e) => { const r = e.getBoundingClientRect(); return [r.left - base.left, r.top - base.top, r.right - base.left, r.bottom - base.top]; });
+    const o = map.containerPointToLayerPoint([0, 0]).subtract(this.room.at);      // карту могли посунути, відколи шукали місця
+    const taken = this.room.taken.map((t) => [t[0] - o.x, t[1] - o.y, t[2] - o.x, t[3] - o.y, t[4]]);
     const keep = new Set();
     for (const v of this.pickMode ? [] : this.next) {
       const b = this.buses.get(v.id), at = b && px(b.p);
@@ -362,8 +389,8 @@ export class MapView {
       const w = el.offsetWidth, h = el.offsetHeight, x = Math.max(10, Math.min(size.x - w - 10, q.x - w / 2));
       let win = null;
       for (const k of [0, -1, 1, -2, 2, -3, 3]) {
-        const y = Math.max(my / 2, Math.min(size.y - h - my / 2, q.y - h / 2 + k * (h + 5))), r = [x, y, x + w, y + h];
-        const cost = Math.abs(k) * 60 + taken.reduce((n, t) => n + Math.max(0, Math.min(r[2], t[2]) - Math.max(r[0], t[0])) * Math.max(0, Math.min(r[3], t[3]) - Math.max(r[1], t[1])), 0);
+        const y = Math.max(my / 2, Math.min(size.y - h - my / 2, q.y - h / 2 + k * (h + 5))), r = [x, y, x + w, y + h, 4];
+        const cost = Math.abs(k) * 120 + taken.reduce((n, t) => n + over(r, t) * t[4], 0);
         if (!win || cost < win.cost) win = { r, cost };
       }
       taken.push(win.r);
@@ -447,7 +474,7 @@ export class MapView {
     this.map.setMaxBounds(null);
     this.map.setMinZoom(10);
     this.el.classList.add("picking");
-    this.tiles.redraw();
+    this.tiles.refresh();
     if (mode === "stop") {
       if (this.map.getZoom() < 15) this.map.setZoom(15);
       this.#pickStops();
@@ -458,7 +485,7 @@ export class MapView {
     this.free = false;
     this.el.classList.remove("picking");
     this.layers.pick.clearLayers();
-    this.tiles.redraw();
+    this.tiles.refresh();
   }
   #pickStops() {
     const g = this.layers.pick.clearLayers();
