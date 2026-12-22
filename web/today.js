@@ -9,9 +9,11 @@ import { template, attends, freshLessons, lessonItem, hop, onDecide } from "./le
 import { T, colorOf } from "./transit.js";
 
 // ---------- Коли виходити ----------
-const PL = { data: null, busy: false, failed: false, saved: null, poll: null, tick: null };
-const TRIP_KEY = "rozklad-trip";
-try { PL.saved = JSON.parse(localStorage.getItem(TRIP_KEY)); } catch { /* немає збереженої поїздки */ }
+const TRIP_KEY = "rozklad-trip", PLAN_KEY = "rozklad-plan";
+const stored = (key) => { try { return JSON.parse(localStorage.getItem(key)); } catch { return null; } };
+const PL = { data: null, busy: false, failed: false, saved: stored(TRIP_KEY), poll: null, tick: null };
+// Щойно бачений план лишається на місці й після F5: час у ньому точний, а свіжий прийде за мить.
+{ const p = stored(PLAN_KEY); if (p && Math.abs(Date.now() - p.at) < 10 * 60000) PL.data = p.data; }
 
 const optionOf = (d) => T.options.find((o) => o.id === d?.plan?.rec?.optionId);
 const trip = () => currentTrip(PL.saved, PL.data, optionOf(PL.data), Date.now());
@@ -32,12 +34,14 @@ export async function loadPlan() {
   PL.failed = !!error || !data || !!data.error;
   if (!PL.failed) {
     PL.data = data;
+    try { localStorage.setItem(PLAN_KEY, JSON.stringify({ at: Date.now(), data })); } catch { /* памʼять повна — не біда */ }
     const t = trip();
     if (t) keep(t); else if (PL.saved && Date.now() >= PL.saved.arrive) keep(null);
   }
   if (S.tab === "today") ui.render();
 }
-export function resetPlan() { PL.data = null; keep(null); if (S.tab === "today") loadPlan(); }
+function forget() { PL.data = null; localStorage.removeItem(PLAN_KEY); keep(null); }
+export function resetPlan() { forget(); if (S.tab === "today") loadPlan(); }
 onDecide.add(resetPlan);
 
 /** Поки відкрито «Сьогодні»: план щопівхвилини, рух на лінії — щосекунди. */
@@ -60,7 +64,7 @@ export function move() {
   if (svg && t) updateMeet(svg, t, Date.now(), colorOf(t.routeId));
 }
 
-export function missed() { keep(null); PL.data = null; ui.render(); loadPlan(); }
+export function missed() { forget(); ui.render(); loadPlan(); }
 
 const SOURCE = {
   gps: ["GPS", "live"],

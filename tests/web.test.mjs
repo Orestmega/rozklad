@@ -42,3 +42,10 @@ test("картинки й іконки зі сторінки та маніфес
     if (size) { const png = readFileSync(f); assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [size[1] * 3, size[2] * 3], u); }
   }
 });
+
+test("шари знака складаються в один малюнок", () => {
+  const logo = html.match(/<div class="logo">([\s\S]*?)<\/div>/)[1], layers = logo.match(/<svg[^>]*>/g);
+  assert.ok(layers.length > 1);
+  for (const l of layers) assert.match(l, /viewBox="0 0 1024 1024"/);   // з них же складаються іконки: полотно мусить бути одне
+  for (const [, id] of logo.matchAll(/url\(#([\w-]+)\)/g)) assert.ok(logo.includes(`id="${id}"`), id);
+});

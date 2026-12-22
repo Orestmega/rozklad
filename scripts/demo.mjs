@@ -1,7 +1,7 @@
 // Локальне демо без бази: dist/ + підставний клієнт у памʼяті. Маршрути справжні (відкриті дані Львова),
 // автобуси їдуть по них «наживо», а дім, зупинки й вибір пар вигадані: жодних особистих даних тут немає.
 //   node scripts/build-web.mjs && node scripts/demo.mjs [--serve]
-// Сцени: ?scene=day (типова) | soon | walk | ride | late | idle | many | empty | login; &lag=3000 — повільна мережа
+// Сцени: ?scene=day (типова) | soon | walk | ride | late | idle | many | empty | login | load (заставка без кінця); &lag=3000 — повільна мережа
 import { cpSync, rmSync, mkdirSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { parseTimetable, ruleKey } from "../supabase/functions/_shared/timetable.js";

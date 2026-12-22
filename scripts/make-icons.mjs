@@ -11,7 +11,8 @@ import { crc32, deflateSync } from "node:zlib";
 const web = new URL("../web/", import.meta.url);
 const read = (f) => readFileSync(new URL(f, web), "utf8");
 const css = read("styles.css");
-const svg = read("index.html").match(/<div class="logo">(<svg[\s\S]*?<\/svg>)/)[1].replace("<svg ", '<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" ');
+const layers = [...read("index.html").match(/<div class="logo">([\s\S]*?)<\/div>/)[1].matchAll(/<svg[^>]*>([\s\S]*?)<\/svg>/g)].map((m) => m[1]);
+const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">${layers.join("")}</svg>`;
 const themes = css.match(/--bg: light-dark\((#\w+), (#\w+)\)/).slice(1);
 const logo = 3 * css.match(/\.logo \{[^}]*?width: (\d+)px/)[1];          // знак на заставці, у пікселях екрана @3x
 const PHONES = [[390, 844], [393, 852], [402, 874], [420, 912], [428, 926], [430, 932], [440, 956]];   // iPhone 12–17 у точках, усі @3x

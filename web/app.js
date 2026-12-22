@@ -6,10 +6,10 @@ import { closeSheet } from "./sheet.js";
 import { freshLessons, decide, decideFrom, fillBySubgroup, byRule, attends } from "./lessons.js";
 import { renderToday, ghostToday, watchToday, missed, move } from "./today.js";
 import { renderWeek, jumpTo, jumpNew, trackScroll } from "./week-view.js";
-import { renderMap, mountMap, unmountMap, mapActions, addRoute } from "./map-view.js";
+import { renderMap, mountMap, unmountMap, mapActions, addRoute, apply as remap } from "./map-view.js";
 import { renderSettings, settingsActions, refreshPush, loadTokens } from "./settings.js";
 import { T, loadConfig } from "./transit.js";
-import { checkUpdate, updateOnStart } from "./update.js";
+import { checkUpdate } from "./update.js";
 import { LOGO, settle, reveal } from "./splash.js";
 
 const TABS = ["today", "week", "map", "settings"];
@@ -72,7 +72,7 @@ function loadData() {
     S.loaded = true;
     ui.render(first ? { enter: 0 } : {});
     announce();
-    if (!T.ready && !S.offline) loadConfig().then(() => { if (S.tab === "today") ui.render(); }).catch(() => {});
+    if (!T.fresh && !S.offline) loadConfig().then((changed) => changed && (S.tab === "map" ? remap() : ui.render())).catch(() => {});
   })());
 }
 
@@ -193,7 +193,7 @@ const actions = {
   "sheet-close": () => closeSheet(),
   logout: async () => {
     await sb.auth.signOut();
-    for (const k of [CACHE_KEY, SEEN_KEY, "rozklad-trip", "rozklad-lines-v1"]) localStorage.removeItem(k);
+    for (const k of [CACHE_KEY, SEEN_KEY, "rozklad-trip", "rozklad-plan", "rozklad-config", "rozklad-lines-v1"]) localStorage.removeItem(k);
     location.reload();
   },
 };
@@ -240,7 +240,7 @@ async function start() {
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => applyTheme());
   const h = location.hash.slice(1);
   S.tab = TABS.includes(h) ? h : "today";
-  const update = updateOnStart();
+  checkUpdate();
   // Збережене показуємо одразу: ключ входу оновлюється у фоні, чекати на мережу не треба.
   const cached = loadCache();
   S.session = savedSession() ?? (await sb.auth.getSession().catch(() => null))?.data.session ?? null;
@@ -258,13 +258,13 @@ async function start() {
     if (!was && s) { S.tab = "today"; ui.render({ enter: 0 }); loadData(); watchToday(true); }
     if (was && !s) { unmountMap(); watchToday(false); ui.render({ enter: 0 }); }
   });
-  await settle(ready);
-  if (update.found && await update.done) return;   // вийшла нова збірка: сторінка вже перезавантажується
+  if (ready) await settle(ready);        // є що показати — показуємо ще до першого малюнка сторінки
   reveal(() => {
     opened = true;
     S.login.mode ??= "signin";
-    ui.render({ enter: 0 });
-    $("#tabbar").classList.add("rise");
+    ui.render();
+    // Перший екран — одразу готовий: цифри не викочуються, смужки не ростуть. Безкінечні анімації не чіпаємо.
+    for (const a of $("#view").getAnimations?.({ subtree: true }) ?? []) if (a.effect.getComputedTiming().endTime !== Infinity) a.finish();
   });
 }
 start();

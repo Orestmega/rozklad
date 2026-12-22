@@ -7,7 +7,7 @@ import { kyivToday, mondayOf, addDays } from "./lib/timetable.js";
 const q = new URLSearchParams(location.search);
 const scene = q.get("scene") || "day", lag = Number(q.get("lag")) || 0;   // lag — повільна мережа, мс
 if (q.get("theme")) localStorage.setItem("rozklad-theme", q.get("theme"));
-for (const k of ["rozklad-cache-v2", "rozklad-trip", "rozklad-seen-new", "rozklad-lines-v1"]) localStorage.removeItem(k);
+for (const k of ["rozklad-cache-v2", "rozklad-trip", "rozklad-plan", "rozklad-config", "rozklad-seen-new", "rozklad-lines-v1"]) localStorage.removeItem(k);
 
 const MIN = 60000, now0 = Date.now(), today = kyivToday(), mon = mondayOf(today);
 const hhmm = (ms) => new Intl.DateTimeFormat("uk-UA", { timeZone: "Europe/Kyiv", hour: "2-digit", minute: "2-digit" }).format(new Date(ms));
@@ -146,7 +146,7 @@ export function createClient() {
     rpc: async () => ({ data: true, error: null }),
     functions: { invoke: async (n) => { await wait(250 + lag); return { data: n.startsWith("transit") ? fn.transit(n.includes("all=1")) : n === "plan" ? fn.plan() : { ok: true, results: [] }, error: null }; } },
     auth: {
-      getSession: async () => ({ data: { session: scene === "login" ? null : { user: { email: "demo@example.com" } } } }),
+      getSession: () => (scene === "load" ? new Promise(() => {}) : Promise.resolve({ data: { session: scene === "login" ? null : { user: { email: "demo@example.com" } } } })),
       onAuthStateChange: () => {}, signOut: async () => {},
       signInWithPassword: async () => { await wait(700); return { error: { message: "Invalid login credentials" } }; },
     },

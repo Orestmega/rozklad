@@ -12,8 +12,15 @@ export const T = {
   stops: new Map(),    // stop_id → { name, lat, lon }
   lines: [],           // { optionId, routeId, direction, line, board, alight, stops }
   live: null,          // остання відповідь функції transit
-  ready: false,
+  ready: false,        // є що показувати: щойно прочитане або збережене з минулого разу
+  fresh: false,        // цього разу вже звірили з базою
 };
+const CONFIG_KEY = "rozklad-config";
+const byId = (list, key) => new Map(list.map((x) => [x[key], x]));
+try {
+  const c = JSON.parse(localStorage.getItem(CONFIG_KEY));
+  if (c) Object.assign(T, { places: c.places, options: c.options, routes: byId(c.routes, "route_id"), stops: byId(c.stops, "stop_id"), ready: true });
+} catch { /* битий кеш — прочитаємо з бази */ }
 
 // Один спокійний ряд кольорів: маршрути до корпусу розрізняються, «далі сам» — сірий.
 const MAIN = ["#2f6fed", "#0f9d8a", "#7a5af0"];
@@ -44,23 +51,28 @@ export async function fetchAll(query) {
   }
 }
 
+/** Місця, маршрути й назви зупинок. Повертає true, якщо щось відрізняється від збереженого. */
 export async function loadConfig() {
   const [p, o, r] = await Promise.all([
     sb.from("places").select("*").order("code"),
-    sb.from("commute_options").select("*").order("building").order("priority"),
-    T.routes.size ? null : sb.from("gtfs_routes").select("route_id,short_name,long_name"),
+    sb.from("commute_options").select("*").order("building").order("priority").order("id"),
+    T.fresh ? null : sb.from("gtfs_routes").select("route_id,short_name,long_name").order("route_id"),
   ]);
   const err = p.error ?? o.error ?? r?.error;
   if (err) throw err;
   T.places = p.data;
   T.options = o.data;
-  if (r) T.routes = new Map(r.data.map((x) => [x.route_id, x]));
-  const ids = [...new Set(T.options.flatMap((x) => [x.board_stop_id, x.alight_stop_id]))].filter((id) => id && !T.stops.has(id));
+  if (r) T.routes = byId(r.data, "route_id");
+  const mine = [...new Set(T.options.flatMap((x) => [x.board_stop_id, x.alight_stop_id]))].filter(Boolean), ids = mine.filter((id) => !T.fresh || !T.stops.has(id));
   if (ids.length) {
     const s = await sb.from("gtfs_stops").select("stop_id,name,lat,lon").in("stop_id", ids);
     for (const x of s.data ?? []) T.stops.set(x.stop_id, x);
   }
-  T.ready = true;
+  T.ready = T.fresh = true;
+  const now = JSON.stringify({ places: T.places, options: T.options, routes: [...T.routes.values()], stops: mine.flatMap((id) => T.stops.get(id) ?? []) });
+  const changed = now !== localStorage.getItem(CONFIG_KEY);
+  if (changed) try { localStorage.setItem(CONFIG_KEY, now); } catch { /* памʼять повна — не біда */ }
+  return changed;
 }
 
 // ---------- Лінії маршрутів ----------

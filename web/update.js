@@ -1,7 +1,7 @@
-// Оновлення застосунку. Нову збірку service worker складає у кеш цілою, і лише тоді ми на неї переходимо:
-//   на заставці — чекаємо на місці й відкриваємо вже нову;
-//   у відкритому застосунку (на iPhone він днями не закривається, а «засинає») — питаємо щоразу, як його відкрили.
-// Якщо користувач уже щось натиснув або відкрита шторка (там буває токен, який показуємо один раз), чекаємо наступного разу.
+// Оновлення застосунку. Питаємо щоразу, як його відкрили (на iPhone він днями не закривається, а «засинає»), і відкриття
+// ніколи не затримуємо: спершу видно збережену збірку, а нову service worker складає у кеш цілою у фоні. Щойно вона готова,
+// сторінка тихо переходить на неї. Якщо користувач уже щось натиснув або відкрита шторка (там буває токен, який показуємо
+// один раз), чекаємо наступного разу.
 import { $ } from "./core.js";
 import { buildOf, canReload } from "./lib/build.js";
 
@@ -18,8 +18,8 @@ async function newer() {
 }
 
 /** Чекає, поки service worker складе нову збірку в кеш цілою; не склалося — одразу каже, що ні. */
-async function packed(next, patience) {
-  const sw = navigator.serviceWorker, end = Date.now() + patience;
+async function packed(next) {
+  const sw = navigator.serviceWorker, end = Date.now() + 8000;
   const cacheName = `rozklad-${next}`;
   const whole = async () => (await caches.keys()).filter((k) => k.startsWith("rozklad-")).at(-1) === cacheName && !!(await caches.match("./", { cacheName }));
   if (!sw?.controller || await whole()) return true;     // без service worker усе прийде просто з мережі
@@ -43,12 +43,5 @@ function jump(next, opened, touched) {
 
 export async function checkUpdate() {
   const opened = Date.now(), next = await newer();
-  if (next && await packed(next, 8000).catch(() => false) && !document.hidden && !$(".sheet, .pickbar")) jump(next, opened, touched);
-}
-
-/** found — нова збірка є; done — true, коли сторінка вже переходить на неї. */
-export function updateOnStart() {
-  const u = { found: false };
-  u.done = newer().then(async (next) => (u.found = !!next) && await packed(next, 3000) && jump(next, Date.now(), 0)).catch(() => false);
-  return u;
+  if (next && await packed(next).catch(() => false) && !document.hidden && !$(".sheet, .pickbar")) jump(next, opened, touched);
 }

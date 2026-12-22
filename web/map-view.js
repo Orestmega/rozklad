@@ -84,11 +84,13 @@ export async function mountMap() {
   const view = M.view = new MapView(el, { onPick, edges: $("#mapedge") });
   M.failed = false;
   const gone = () => M.view !== view;
+  if (T.live && Date.now() - T.live.now > 30000) T.live = null;      // давно бачені автобуси вже не там
+  const live = loadLive(M.all);
   try {
     await view.mount();
     if (gone()) return view.destroy();
     if (!T.ready) await loadConfig();
-    await Promise.all([loadLines(), loadLive(M.all)]);
+    await loadLines();
   } catch (e) {
     console.warn("map", e);
     if (gone()) return;
@@ -103,6 +105,10 @@ export async function mountMap() {
   // Дозвіл на геолокацію не просимо без потреби: лише якщо вже дано або після кнопки.
   navigator.permissions?.query({ name: "geolocation" }).then((p) => p.state === "granted" && !gone() && view.locate()).catch(() => {});
   M.timer = setInterval(refresh, 10000);
+  await live;          // дорогу видно й без автобусів: вони зʼявляться, щойно відповість місто
+  if (gone() || !T.live) return;
+  showBuses();
+  ui.render();
 }
 
 async function refresh() {
@@ -188,12 +194,14 @@ function optionSheet() {
 }
 const editSheet = () => openSheet(optionSheet, () => { M.edit = null; });
 
-async function apply(ok) {
+/** Маршрути чи місця змінилися: тут або, поки застосунок був закритий, на іншому пристрої (тоді без повідомлення). */
+export async function apply(ok) {
+  if (!ok && (M.edit || M.pick || !M.view?.map)) return;
   await reloadTransit();
   await loadLive(M.all);
   draw({ fit: true, animate: true });
   ui.render();
-  toast(ok, true);
+  if (ok) toast(ok, true);
 }
 
 async function saveOption() {
