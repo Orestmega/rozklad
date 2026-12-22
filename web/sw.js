@@ -1,7 +1,6 @@
 // Оболонка застосунку офлайн. Спершу мережа (щоб оновлення приходили одразу), без мережі — кеш.
 const CACHE = "rozklad-shell-v4";
-const SHELL = ["./", "index.html", "styles.css", "app.js", "config.js", "lib/timetable.js", "lib/icons.js", "map.js",
-  "manifest.webmanifest", "icons/icon-192.png", "icons/apple-touch-icon.png"];
+const SHELL = ["./", "index.html", "manifest.webmanifest", "icons/icon-192.png", "icons/apple-touch-icon.png"]; // стилі й скрипти додає збірка
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: "reload" })))).then(() => self.skipWaiting()));

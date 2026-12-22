@@ -1,0 +1,250 @@
+// Екран «Карта»: один корпус за раз, автобуси, що їдуть до моєї зупинки, і найближчі відправлення.
+import { S, sb, ui, $, esc, icon, clock, seg, stepper, fold, foldButton, toast, plural, reduceMotion } from "./core.js";
+import { MapView, TAIL } from "./map.js";
+import { T, optionsOf, placeOf, stopName, shortNo, routeName, colorOf, loadConfig, loadLines, loadLive, reloadTransit, fetchAll } from "./transit.js";
+import { nextByRoute } from "./lib/trip.js";
+import { vehicleKind, routeNo } from "./lib/vehicles.js";
+import { openSheet, updateSheet, closeSheet } from "./sheet.js";
+import { plannedBus } from "./today.js";
+
+const M = { view: null, timer: null, building: null, all: false, pick: null, edit: null, coming: 0, failed: false, stops: null };
+
+const buildings = () => [...new Set(T.options.map((o) => o.building))];
+/** Корпус на карті: вибраний мною, інакше той, де найближча пара. */
+const chosen = () => [M.building, ui.nextBuilding?.(), buildings()[0]].find((b) => b && buildings().includes(b)) ?? null;
+
+// ---------- Карта ----------
+function scene() {
+  const b = chosen(), opts = optionsOf(b), main = opts.find((o) => o.alight_stop_id) ?? opts[0];
+  if (!main) return null;
+  const at = (id) => (id && T.stops.get(id) ? { ...T.stops.get(id), name: stopName(id) } : null);
+  const place = placeOf(b), home = placeOf("home");
+  return {
+    lines: T.lines.filter((x) => opts.some((o) => o.id === x.optionId)),
+    boardStop: at(main.board_stop_id), alightStop: at(main.alight_stop_id), walkTo: main.walk_to_min,
+    home: home?.lat != null ? home : null, building: place?.lat != null ? place : null,
+  };
+}
+
+/** Автобуси для карти: ті, що їдуть до моєї зупинки; решта — лише на прохання. */
+function buses() {
+  const opts = optionsOf(chosen()), out = [];
+  const eta = new Map(T.live.options.filter((o) => opts.some((x) => x.id === o.id)).flatMap((o) => o.departures).map((d) => [d.tripId, Math.round((d.dep - Date.now()) / 60000)]));
+  for (const v of T.live.vehicles) {
+    const x = T.lines.find((l) => l.routeId === v.routeId && opts.some((o) => o.id === l.optionId) && (v.directionId == null || l.direction == null || v.directionId === l.direction));
+    const base = { id: v.id, tripId: v.tripId, main: x?.alight != null, no: routeNo(v.route), kind: vehicleKind(v.route), lat: v.lat, lon: v.lon, bearing: v.bearing, speed: v.speed, fresh: v.fresh };
+    const q = x?.line.project(v.lat, v.lon, { bearing: v.speed > 1 ? v.bearing : null });
+    const left = q && q.d < 90 ? x.board - q.s : null;                    // метрів до моєї зупинки
+    if (left != null && left > -40) out.push({ ...base, line: x.line, s: q.s, left, color: colorOf(v.routeId), eta: eta.get(v.tripId) ?? null });
+    else if (M.all && M.view.inside(v.lat, v.lon)) out.push({ ...base, line: null, color: v.mine === false ? "#8595aa" : colorOf(v.routeId), eta: null, dim: true });
+  }
+  const coming = out.filter((b) => b.line && b.fresh && (b.eta != null || b.left < TAIL)).sort((a, b) => a.left - b.left);
+  // Виділяємо автобус із плану, а якщо його немає — найближчий із тих, що довезуть до корпусу.
+  const plan = plannedBus(), live = T.live.options.flatMap((o) => o.departures);
+  const mine = plan && live.find((d) => d.routeId === plan.routeId && Math.abs(d.dep - plan.dep) < 90000)?.tripId;
+  const hot = coming.find((b) => mine && b.tripId === mine) ?? coming.find((b) => b.main) ?? coming[0];
+  if (hot) hot.hot = true;
+  M.coming = coming.length;
+  const seen = out.filter((b) => !b.line || b.left < TAIL);             // далі — туман
+  return { list: seen, near: coming.filter((b) => b.left < TAIL * 0.8).slice(0, 2) };
+}
+
+function draw({ fit = false, animate = false } = {}) {
+  const v = M.view, s = scene();
+  if (!v?.map || !s) return;
+  v.setScene(s);
+  const b = T.live ? buses() : { list: [], near: [] };
+  v.setBuses(b.list);
+  if (fit) v.fit(b.near, animate);
+}
+
+export async function mountMap() {
+  const el = $("#mapbox");
+  if (!el || M.view) return;
+  const view = M.view = new MapView(el, { onPick });
+  M.failed = false;
+  const gone = () => M.view !== view;
+  try {
+    await view.mount();
+    if (gone()) return view.destroy();
+    if (!T.ready) await loadConfig();
+    await Promise.all([loadLines(), loadLive(M.all)]);
+  } catch (e) {
+    console.warn("map", e);
+    if (gone()) return;
+    unmountMap();
+    M.failed = true;
+    return ui.render();
+  }
+  if (gone()) return view.destroy();
+  draw({ fit: true });
+  el.classList.add("on");
+  ui.render();
+  // Дозвіл на геолокацію не просимо без потреби: лише якщо вже дано або після кнопки.
+  navigator.permissions?.query({ name: "geolocation" }).then((p) => p.state === "granted" && !gone() && view.locate()).catch(() => {});
+  M.timer = setInterval(refresh, 10000);
+}
+
+async function refresh() {
+  if (document.hidden || !M.view?.map) return;
+  await loadLive(M.all);
+  if (!M.view?.map || !T.live) return;
+  M.view.setBuses(buses().list);
+  ui.render();
+}
+
+export function unmountMap() {
+  clearInterval(M.timer);
+  M.view?.destroy();
+  M.view = null;
+  M.pick = null;
+}
+
+// ---------- Панель ----------
+function status() {
+  const g = T.live?.gps;
+  if (M.failed) return ["off", "Немає звʼязку"];
+  if (!T.live) return ["wait", "Шукаю автобуси"];
+  if (!g?.ok) return ["off", "Без GPS, час за розкладом"];
+  if (!M.coming) return ["", "Зараз до тебе ніхто не їде"];
+  return ["", `${M.coming} ${plural(M.coming, "автобус їде", "автобуси їдуть", "автобусів їдуть")} до тебе`];
+}
+
+function board(o) {
+  const live = T.live?.options.find((x) => x.id === o.id);
+  const now = Date.now();
+  const rows = nextByRoute(live?.departures ?? [], o.route_ids, now);
+  return `<section class="stop-card" data-key="opt-${o.id}">
+    <header><p><b>${esc(stopName(o.board_stop_id))}</b>${o.alight_stop_id ? `${icon("arrow")}${esc(stopName(o.alight_stop_id))}` : "<span>далі сам</span>"}</p>
+      <button class="round small" data-action="opt-edit" data-id="${o.id}" aria-label="Змінити маршрут">${icon("edit")}</button></header>
+    ${rows.map(({ routeId, list: [a, b] }) => `<div class="bus-row" data-key="${esc(routeId)}"><span class="no" style="--c:${colorOf(routeId)}">${esc(shortNo(routeId))}</span>
+      ${!T.live ? '<span class="sk sk-text"></span>' : a ? `<p><b class="${a.live ? "live" : ""}">${a.dep - now < 45000 ? "зараз" : `${Math.round((a.dep - now) / 60000)} хв`}</b>${clock(a.dep)}</p>${b ? `<em>далі ${clock(b.dep)}</em>` : ""}` : "<p>найближчим часом немає</p>"}</div>`).join("")}
+  </section>`;
+}
+
+function places() {
+  const row = (p, name) => `<div class="row"><p><b>${name}</b><small${p?.lat == null ? ' class="warn"' : ""}>${p?.lat == null ? "не позначено" : esc(p.address ?? "позначено на карті")}</small></p><button class="link" data-action="pick-place" data-code="${esc(p?.code ?? "home")}">${p?.lat == null ? "Позначити" : "Змінити"}</button></div>`;
+  return `<div class="group">${row(placeOf("home") ?? { code: "home" }, "Дім")}${T.places.filter((p) => p.code !== "home").map((p) => row(p, `Корпус ${esc(p.code)}`)).join("")}</div>
+    <button class="btn soft" data-action="opt-new">${icon("plus")}Додати маршрут</button>`;
+}
+
+export function renderMap() {
+  const b = chosen(), list = buildings(), [cls, text] = status();
+  return `<header class="top"><h1>Карта</h1>${list.length > 1 ? seg("map-bld", list.map((x) => [x, x]), b) : ""}</header>
+    <div class="mapwrap${M.failed ? " failed" : ""}" data-key="mapwrap">
+      ${M.failed ? `<div class="empty">${icon("map")}<b>Карта не завантажилась</b><button class="btn soft" data-action="map-retry">Спробувати ще</button></div>` : '<div id="mapbox" class="map" data-key="mapbox" data-keep></div>'}
+      <button class="round map-me" data-action="map-me" aria-label="Показати, де я">${icon("target")}</button>
+      <a class="osm" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a>
+      ${M.pick ? `<div class="pickbar" data-key="pickbar"><p>${esc(M.pick.label)}</p><button data-action="pick-cancel">Скасувати</button></div>` : ""}
+    </div>
+    <p class="status"><i class="${cls}"></i>${text}<button class="link" data-action="map-all">${M.all ? "Лише мої" : "Усі автобуси"}</button></p>
+    ${T.ready && !T.options.length ? `<div class="empty">${icon("bus")}<b>Ще немає маршрутів</b><p>Додай, як ти їздиш до корпусу.</p></div>` : `<div class="boards" data-key="boards">${optionsOf(b).map(board).join("")}</div>`}
+    ${foldButton("places", "Дім, корпуси, новий маршрут")}
+    ${fold("places", places())}
+    <p class="foot">${esc(T.live?.attribution ?? "Відкриті дані Львівської міської ради, CC BY 4.0")}</p>`;
+}
+
+// ---------- Маршрут у шторці ----------
+function optionSheet() {
+  const e = M.edit, letters = T.places.filter((p) => p.code !== "home").map((p) => [p.code, p.code]);
+  const stopRow = (k, title, empty) => `<div class="row"><p><b>${title}</b><small>${esc(e[k] ? stopName(e[k]) : empty)}</small></p>${k === "alight_stop_id" && e[k] ? '<button class="link" data-action="opt-alight-clear">Прибрати</button>' : ""}<button class="link" data-action="opt-pick" data-v="${k}">${e[k] ? "Змінити" : "Вибрати"}</button></div>`;
+  return `<h2>${e.id ? `Дорога до корпусу ${esc(e.building)}` : "Новий маршрут"}</h2>
+    <div class="group">
+      <div class="row"><p><b>Корпус</b></p>${seg("opt-bld", letters, e.building)}</div>
+      ${stopRow("board_stop_id", "Сідаю", "вибери на карті")}
+      ${stopRow("alight_stop_id", "Виходжу", "можна не задавати: покажу лише підʼїзд")}
+      <div class="row"><p><b>Пішки до зупинки</b><small>хвилин</small></p>${stepper("opt-step", "walk_to_min", e.walk_to_min)}</div>
+      <div class="row"><p><b>Від зупинки до аудиторії</b><small>хвилин</small></p>${stepper("opt-step", "walk_from_min", e.walk_from_min)}</div>
+    </div>
+    <div class="chips">${e.route_ids.map((r) => `<button class="no big" style="--c:${colorOf(r)}" data-action="opt-route-del" data-v="${esc(r)}" data-key="${esc(r)}" aria-label="Прибрати маршрут ${esc(shortNo(r))}">${esc(shortNo(r))}${icon("x")}</button>`).join("")}
+      <label class="add">${icon("plus")}Маршрут<select id="route-add" aria-label="Додати маршрут"><option value="">Вибери маршрут</option>${[...T.routes.values()].filter((r) => !e.route_ids.includes(r.route_id)).sort((a, b) => a.short_name.localeCompare(b.short_name, "uk", { numeric: true })).map((r) => `<option value="${esc(r.route_id)}">${esc(r.short_name)}, ${esc(r.long_name ?? "")}</option>`).join("")}</select></label></div>
+    <button class="btn" data-action="opt-save"${e.board_stop_id && e.route_ids.length && e.building ? "" : " disabled"}>Зберегти</button>
+    ${e.id ? '<button class="btn soft danger" data-action="opt-delete">Видалити маршрут</button>' : ""}
+    <p class="foot">Розклад нового маршруту підтягнеться вночі, живі автобуси видно одразу.</p>`;
+}
+const editSheet = () => openSheet(optionSheet, () => { M.edit = null; });
+
+async function apply(ok) {
+  await reloadTransit();
+  await loadLive(M.all);
+  draw({ fit: true, animate: true });
+  ui.render();
+  toast(ok, true);
+}
+
+async function saveOption() {
+  const e = M.edit;
+  const row = { building: e.building, board_stop_id: e.board_stop_id, alight_stop_id: e.alight_stop_id, route_ids: e.route_ids, walk_to_min: e.walk_to_min, walk_from_min: e.walk_from_min };
+  const { error } = e.id ? await sb.from("commute_options").update(row).eq("id", e.id) : await sb.from("commute_options").insert(row);
+  if (error) return toast("Не вдалося зберегти");
+  M.building = e.building;
+  closeSheet();
+  apply("Маршрут збережено");
+}
+
+// ---------- Вибір на карті ----------
+function startPick(pick) {
+  if (!M.view?.map) return toast("Карта ще завантажується");
+  M.pick = pick;
+  closeSheet({ silent: true });
+  ui.render();
+  $(".mapwrap")?.scrollIntoView({ behavior: reduceMotion.matches ? "auto" : "smooth", block: "center" });
+  if (pick.kind === "place") return M.view.startPick("point");
+  (M.stops ? Promise.resolve(M.stops) : fetchAll(() => sb.from("gtfs_stops").select("stop_id,name,lat,lon").order("stop_id")).then((x) => (M.stops = x)))
+    .then((all) => M.pick === pick && M.view?.startPick("stop", all), () => toast("Не вдалося завантажити зупинки"));
+}
+
+function endPick() {
+  M.pick = null;
+  M.view?.stopPick();
+  draw({ fit: true, animate: true });
+  ui.render();
+}
+
+async function onPick(x) {
+  const p = M.pick;
+  if (!p) return;
+  if (p.kind !== "place") {
+    T.stops.set(x.stop_id, x);
+    M.edit[p.kind] = x.stop_id;
+    endPick();
+    return editSheet();
+  }
+  const prev = placeOf(p.code);
+  const { error } = await sb.from("places").upsert({ code: p.code, name: prev?.name ?? (p.code === "home" ? "Дім" : `Корпус ${p.code}`), address: null, lat: x.lat, lon: x.lon });
+  endPick();
+  if (error) return toast("Не вдалося зберегти");
+  apply(p.code === "home" ? "Дім перенесено" : `Корпус ${p.code} позначено`);
+}
+
+// ---------- Дії ----------
+export const mapActions = {
+  "map-bld": (t) => { M.building = t.dataset.v; draw({ fit: true, animate: true }); ui.render(); },
+  "map-all": async () => { M.all = !M.all; ui.render(); await refresh(); },
+  "map-retry": () => { M.failed = false; ui.render(); mountMap(); },
+  "map-me": () => M.view?.map && M.view.locate((c) => {
+    if (!c) toast("Не бачу, де ти: дозволь геолокацію");
+    else if (!M.view.goTo(c)) toast("Ти далеко від маршруту");
+  }),
+  "opt-edit": (t) => { M.edit = structuredClone(T.options.find((o) => o.id === Number(t.dataset.id))); editSheet(); },
+  "opt-new": () => { M.edit = { building: chosen() ?? T.places.find((p) => p.code !== "home")?.code ?? "Б", board_stop_id: null, alight_stop_id: null, route_ids: [], walk_to_min: 5, walk_from_min: 5 }; editSheet(); },
+  "opt-bld": (t) => { M.edit.building = t.dataset.v; updateSheet(); },
+  "opt-step": (t) => { const f = t.dataset.f; M.edit[f] = Math.max(0, Math.min(60, M.edit[f] + Number(t.dataset.d))); updateSheet(); },
+  "opt-alight-clear": () => { M.edit.alight_stop_id = null; updateSheet(); },
+  "opt-route-del": (t) => { M.edit.route_ids = M.edit.route_ids.filter((r) => r !== t.dataset.v); updateSheet(); },
+  "opt-save": saveOption,
+  "opt-delete": async () => {
+    const { error } = await sb.from("commute_options").delete().eq("id", M.edit.id);
+    if (error) return toast("Не вдалося видалити");
+    closeSheet();
+    apply("Маршрут видалено");
+  },
+  "opt-pick": (t) => startPick({ kind: t.dataset.v, label: t.dataset.v === "board_stop_id" ? "Торкнись зупинки, де сідаєш" : "Торкнись зупинки, де виходиш" }),
+  "pick-place": (t) => startPick({ kind: "place", code: t.dataset.code, label: t.dataset.code === "home" ? "Торкнись місця, де твій дім" : `Торкнись місця корпусу ${t.dataset.code}` }),
+  "pick-cancel": () => { endPick(); if (M.edit) editSheet(); },
+};
+export function addRoute(id) {
+  if (!M.edit || !id) return;
+  M.edit.route_ids = [...M.edit.route_ids, id];
+  updateSheet();
+}

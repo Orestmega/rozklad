@@ -2,6 +2,8 @@
 // Виклики: pg_cron (заголовок x-cron-secret) або кнопка «Оновити» в PWA (JWT користувача).
 // ?probe=1 — лише перевірити, чи сайт відповідає (нічого не пише).
 import { createClient } from "npm:@supabase/supabase-js@2.120.0";
+import { freshNote } from "../_shared/fresh.js";
+import { sendToUser } from "../_shared/push.ts";
 import {
   TIMETABLE_URL, buildRequestBody, parseTimetable, ruleKey, lessonId,
   kyivToday, mondayOf, addDays, toDmy,
@@ -43,6 +45,17 @@ async function download(weekStart: string) {
   return { html, bytes: html.length };
 }
 
+/** Ключі занять, які вже траплялися за останні пів року (база віддає щонайбільше 1000 рядків за раз). */
+async function knownKeys(weekStart: string) {
+  const keys = new Set<string>();
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await admin.from("lessons").select("rule_key").gte("date", addDays(weekStart, -180)).order("id").range(from, from + 999);
+    if (error) throw error;
+    for (const r of data) keys.add(r.rule_key);
+    if (data.length < 1000) return keys;
+  }
+}
+
 async function syncWeek(weekStart: string, trigger: string) {
   const runStart = new Date().toISOString();
   const log = (status: string, lessons_count = 0, error: string | null = null) =>
@@ -63,7 +76,11 @@ async function syncWeek(weekStart: string, trigger: string) {
     }
     const seen = new Set<string>();
     const unique = rows.filter((r) => !seen.has(r.id) && seen.add(r.id));
+    let fresh: typeof unique = [];
     if (unique.length) {
+      // Нове — те, чого раніше не було в жодному тижні (той самий день, пара, предмет, тип, підгрупа).
+      const known = await knownKeys(weekStart);
+      fresh = unique.filter((r) => !known.has(r.rule_key));
       const { error } = await admin.from("lessons").upsert(unique, { onConflict: "id" });
       if (error) throw error;
     }
@@ -73,12 +90,24 @@ async function syncWeek(weekStart: string, trigger: string) {
       .lt("last_seen_at", runStart).is("removed_at", null);
     if (delErr) throw delErr;
     await log("ok", unique.length);
-    return { weekStart, status: "ok", lessons: unique.length };
+    return { weekStart, status: "ok", lessons: unique.length, fresh };
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     await log("error", 0, msg);
     return { weekStart, status: "error", error: msg };
   }
+}
+
+/** Push «зʼявилося нове заняття»: воно нейтральне, доки користувач не вирішить. */
+async function tell(lessons: any[]) {
+  const note = freshNote(lessons);
+  if (!note) return;
+  const { data: subs } = await admin.from("push_subscriptions").select("user_id").limit(1);
+  const userId = subs?.[0]?.user_id;
+  if (!userId) return;
+  const { error } = await admin.from("push_log").insert({ user_id: userId, kind: "fresh", ref: note.ref });
+  if (error) return; // про це вже казали
+  await sendToUser(admin, userId, { title: note.title, body: note.body, url: note.url, tag: "fresh", ttl: 12 * 3600 });
 }
 
 Deno.serve(async (req) => {
@@ -99,7 +128,9 @@ Deno.serve(async (req) => {
     }
   }
 
-  const results = [];
+  const results: any[] = [];
   for (const w of [monday, addDays(monday, 7)]) results.push(await syncWeek(w, who));
-  return json({ ok: true, results });
+  // Коли оновлює сам користувач, нове він побачить на екрані; push потрібен лише для нічного оновлення.
+  if (who === "cron") await tell(results.flatMap((r) => r.fresh ?? [])).catch((e) => console.error("push", e));
+  return json({ ok: true, results: results.map(({ fresh, ...r }) => ({ ...r, fresh: fresh?.length ?? 0 })) });
 });
