@@ -362,7 +362,9 @@ export class MapView {
     const keep = new Set();
     for (const v of this.pickMode ? [] : this.next) {
       const b = this.buses.get(v.id), at = b && px(b.p);
-      if (at && at.x > 6 && at.x < size.x - 6 && at.y > my / 2 && at.y < size.y - my / 2) continue;     // його й так видно
+      const seen = !!at && at.x > 0 && at.x < size.x && at.y > my / 2 && at.y < size.y - my / 2;
+      b?.el.classList.toggle("away", !seen);        // мітка завжди одна: при автобусі або на краю
+      if (seen) continue;
       const from = tailFrom(v.way), start = v.turn ? from : Math.max(from, v.s);
       let q = null;
       for (let s = start; s <= v.way.board && !q; s += 60) { const c = px(ll(v.way.line.at(s))); if (inside(c)) q = c; }
