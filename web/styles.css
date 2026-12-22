@@ -111,6 +111,8 @@ a.more .ic { transform: none; }
 .seg::before { content: ""; position: absolute; inset: 3px auto 3px 3px; width: calc((100% - 6px) / var(--n)); border-radius: var(--r3); background: var(--card); box-shadow: 0 1px 4px rgba(5, 20, 40, 0.14); transform: translateX(calc(100% * var(--k))); transition: transform 0.34s var(--ease); }
 .seg button { position: relative; height: 34px; padding: 0 12px; font-size: var(--f2); font-weight: 600; color: var(--mute); transition: color 0.24s; }
 .seg button[aria-pressed="true"] { color: var(--ink); }
+.seg:has(> :nth-child(6)) { grid-auto-columns: minmax(34px, 1fr); }
+.seg:has(> :nth-child(6)) button { padding: 0 4px; }
 
 .stepper { display: flex; align-items: center; padding: 3px; border-radius: var(--r3); background: var(--fill); flex: none; }
 .stepper button { width: 36px; height: 34px; border-radius: var(--r3); display: grid; place-items: center; transition: background 0.16s; }
@@ -286,6 +288,8 @@ a.more .ic { transform: none; }
 .calm .scene { margin: 0 0 20px; }
 .calm p { color: var(--mute); max-width: 300px; margin: 6px auto 0; text-wrap: balance; }
 .calm .btn { width: auto; display: inline-flex; margin-top: 20px; padding: 0 28px; }
+.calm .seg { width: 240px; margin: 20px auto 0; }
+.calm .seg button { height: 40px; }
 .idle .home { color: var(--on-accent); }
 .idle .zzz text { fill: var(--mute); font: 600 var(--f1) var(--font); opacity: 0; animation: zzz 3.6s ease-in-out infinite; }
 .idle .zzz text:nth-child(2) { font-size: var(--f2); animation-delay: 0.6s; }
@@ -327,7 +331,7 @@ a.more .ic { transform: none; }
 :root[data-theme="dark"] .map .leaflet-tile-pane { filter: invert(1) grayscale(1) sepia(0.3) hue-rotate(176deg) saturate(1.2) brightness(0.95) contrast(0.92); }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .map .leaflet-tile-pane { filter: invert(1) grayscale(1) sepia(0.3) hue-rotate(176deg) saturate(1.2) brightness(0.95) contrast(0.92); } }
 .map .fog { fill: var(--bg); }
-.map.picking .leaflet-fog-pane { display: none; }
+.map.open .leaflet-fog-pane { display: none; }
 .map .leaflet-fog-pane { transition: opacity 0.3s; }
 
 .map .ln-tail { stroke: color-mix(in srgb, var(--accent) 36%, var(--bg)); }
@@ -455,7 +459,17 @@ a.more .ic { transform: none; }
 .field { width: 100%; height: 54px; padding: 0 20px; margin-bottom: 10px; border-radius: var(--r3); background: var(--card); box-shadow: inset 0 0 0 1.5px var(--line); transition: box-shadow 0.16s; }
 .field::placeholder { color: var(--mute); }
 .field:focus { outline: none; box-shadow: inset 0 0 0 2px var(--accent); }
-.login .err { display: flex; align-items: center; gap: 8px; margin: 14px 4px 0; font-size: var(--f2); font-weight: 600; color: var(--signal-text); animation: shake 0.36s var(--ease); }
+.secret { position: relative; }
+.secret .field { padding-right: 56px; }
+.secret button { position: absolute; right: 6px; top: 6px; width: 42px; height: 42px; display: grid; place-items: center; border-radius: 50%; color: var(--mute); }
+.secret button[aria-pressed="true"] { color: var(--accent); }
+.login .seg { margin-bottom: 14px; }
+.login .seg button { height: 40px; }
+.login .more { margin-top: 8px; }
+.note { color: var(--mute); font-size: var(--f2); }
+.login .note { padding: 0 4px; text-align: center; text-wrap: balance; }
+.sheet .note { margin: -8px 4px 16px; }
+.login .err, .sheet .err { display: flex; align-items: center; gap: 8px; margin: 14px 4px 0; font-size: var(--f2); font-weight: 600; color: var(--signal-text); animation: shake 0.36s var(--ease); }
 @keyframes shake { 20%, 60% { transform: translateX(-6px); } 40%, 80% { transform: translateX(6px); } }
 
 /* Знак — той самий малюнок, що й іконка. На заставці це справжній годинник: стрілки стають на поточний час, а секундна

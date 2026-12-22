@@ -3,7 +3,7 @@
 // ?probe=1 — лише перевірити, чи сайт відповідає (нічого не пише).
 import { createClient } from "npm:@supabase/supabase-js@2.120.0";
 import { freshNote } from "../_shared/fresh.js";
-import { sendToUser } from "../_shared/push.ts";
+import { sendToUser, subscribers } from "../_shared/push.ts";
 import {
   TIMETABLE_URL, buildRequestBody, parseTimetable, ruleKey, lessonId,
   kyivToday, mondayOf, addDays, toDmy,
@@ -98,16 +98,15 @@ async function syncWeek(weekStart: string, trigger: string) {
   }
 }
 
-/** Push «зʼявилося нове заняття»: воно нейтральне, доки користувач не вирішить. */
+/** Push «зʼявилося нове заняття» кожному, хто ввімкнув сповіщення: воно нейтральне, доки людина не вирішить. */
 async function tell(lessons: any[]) {
   const note = freshNote(lessons);
   if (!note) return;
-  const { data: subs } = await admin.from("push_subscriptions").select("user_id").limit(1);
-  const userId = subs?.[0]?.user_id;
-  if (!userId) return;
-  const { error } = await admin.from("push_log").insert({ user_id: userId, kind: "fresh", ref: note.ref });
-  if (error) return; // про це вже казали
-  await sendToUser(admin, userId, { title: note.title, body: note.body, url: note.url, tag: "fresh", ttl: 12 * 3600 });
+  await Promise.all((await subscribers(admin)).map(async (userId) => {
+    const { error } = await admin.from("push_log").insert({ user_id: userId, kind: "fresh", ref: note.ref });
+    if (error) return; // про це вже казали
+    await sendToUser(admin, userId, { title: note.title, body: note.body, url: note.url, tag: "fresh", ttl: 12 * 3600 });
+  }));
 }
 
 Deno.serve(async (req) => {
@@ -128,9 +127,18 @@ Deno.serve(async (req) => {
     }
   }
 
+  // Щойно оновлено (кимось іншим або двічі поспіль) — сайт деканату ще раз не чіпаємо.
+  if (who === "user") {
+    const { data: last } = await admin.from("timetable_fetches").select("fetched_at").eq("status", "ok").order("fetched_at", { ascending: false }).limit(1).maybeSingle();
+    if (last && Date.now() - Date.parse(last.fetched_at) < 60_000) return json({ ok: true, recent: true, results: [] });
+  }
+
   const results: any[] = [];
   for (const w of [monday, addDays(monday, 7)]) results.push(await syncWeek(w, who));
   // Коли оновлює сам користувач, нове він побачить на екрані; push потрібен лише для нічного оновлення.
-  if (who === "cron") await tell(results.flatMap((r) => r.fresh ?? [])).catch((e) => console.error("push", e));
+  if (who === "cron") {
+    await tell(results.flatMap((r) => r.fresh ?? [])).catch((e) => console.error("push", e));
+    await admin.from("push_log").delete().lt("sent_at", new Date(Date.now() - 60 * 86400_000).toISOString());      // журнал потрібен лише проти повторів
+  }
   return json({ ok: true, results: results.map(({ fresh, ...r }) => ({ ...r, fresh: fresh?.length ?? 0 })) });
 });

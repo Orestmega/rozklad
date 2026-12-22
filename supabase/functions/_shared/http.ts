@@ -14,7 +14,7 @@ async function sha256hex(s: string) {
 }
 
 /**
- * Хто викликає: JWT користувача (PWA), токен віджета (Scriptable) або секрет cron (сервер; єдиний користувач).
+ * Хто викликає: JWT користувача (PWA), токен віджета (Scriptable) або секрет cron (лише мої перевірки: тоді це чийсь перший-ліпший запис).
  * Повертає user_id або null.
  */
 export async function userFromRequest(admin: SupabaseClient, req: Request, { allowWidget = false } = {}) {

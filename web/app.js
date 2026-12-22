@@ -1,5 +1,5 @@
 // «Розклад»: запуск, дані, перемикання екранів і всі натискання. Самі екрани — у сусідніх файлах.
-import { S, sb, ui, $, esc, icon, toast, savedSession, kyivToday, mondayOf, addDays, applyTheme, setTheme, reduceMotion } from "./core.js";
+import { S, sb, ui, $, toast, savedSession, kyivToday, mondayOf, addDays, applyTheme, setTheme, reduceMotion } from "./core.js";
 import { patch } from "./lib/patch.js";
 import { keepRecent } from "./lib/week.js";
 import { closeSheet } from "./sheet.js";
@@ -7,10 +7,11 @@ import { freshLessons, decide, decideFrom, fillBySubgroup, byRule, attends } fro
 import { renderToday, ghostToday, watchToday, missed, move } from "./today.js";
 import { renderWeek, jumpTo, jumpNew, trackScroll } from "./week-view.js";
 import { renderMap, mountMap, unmountMap, mapActions, addRoute, apply as remap } from "./map-view.js";
-import { renderSettings, settingsActions, refreshPush, loadTokens } from "./settings.js";
+import { renderSettings, settingsActions, refreshPush, loadTokens, dropPush } from "./settings.js";
 import { T, loadConfig } from "./transit.js";
 import { checkUpdate } from "./update.js";
-import { LOGO, settle, reveal } from "./splash.js";
+import { settle, reveal } from "./splash.js";
+import { renderLogin, askSignup, accountActions, submitAccount } from "./account.js";
 
 const TABS = ["today", "week", "map", "settings"];
 const CACHE_KEY = "rozklad-cache-v2";
@@ -96,26 +97,13 @@ function announce() {
   try { seen = JSON.parse(localStorage.getItem(SEEN_KEY)) ?? []; } catch { /* спершу */ }
   const unseen = keys.filter((k) => !seen.includes(k));
   localStorage.setItem(SEEN_KEY, JSON.stringify(keys));
-  if (!unseen.length) return;
+  if (!unseen.length || !S.rules.size) return;      // у щойно створеному вході нове геть усе
   toast(unseen.length === 1 ? `Нове заняття: ${byRule(unseen[0])?.subject ?? ""}` : `Нових занять: ${unseen.length}`, true);
 }
 
 // ---------- Екрани ----------
 const PAGES = { today: renderToday, week: renderWeek, map: renderMap, settings: renderSettings };
 const TITLES = { today: "Сьогодні", week: "Тиждень", map: "Карта", settings: "Налаштування" };
-
-function renderLogin() {
-  const L = S.login, signup = L.mode === "signup";
-  return `<section class="login">${LOGO}
-    <h1>${signup ? "Створи вхід" : "З поверненням"}</h1>
-    <p>${signup ? "Придумай пароль від 8 символів. Обліковий запис буде один, твій." : "Увійди, щоб бачити свої пари."}</p>
-    <form data-form="${signup ? "signup" : "signin"}">
-      <input class="field" id="email" type="email" name="email" autocomplete="username" inputmode="email" placeholder="Пошта" value="${esc(L.email)}" required>
-      <input class="field" id="password" type="password" name="password" autocomplete="${signup ? "new-password" : "current-password"}" minlength="8" placeholder="Пароль" required>
-      <button class="btn${L.busy ? " busy" : ""}"${L.busy ? " disabled" : ""}>${L.busy ? icon("refresh") : signup ? "Створити й увійти" : "Увійти"}</button>
-    </form>
-    ${L.error ? `<p class="err" role="alert">${icon("alert")}${esc(L.error)}</p>` : ""}</section>`;
-}
 
 const skeleton = () => `<header class="top"><h1>${TITLES[S.tab]}</h1></header>${S.tab === "today" ? ghostToday()
   : `<ol class="line ghost" aria-hidden="true">${[0, 1, 2, 3, 4, 5].map((k) => `<li style="--k:${k}"><span class="node"></span><div class="sk sk-card"></div></li>`).join("")}</ol>`}`;
@@ -181,6 +169,7 @@ function go(tab) {
 const actions = {
   ...mapActions,
   ...settingsActions,
+  ...accountActions,
   attend: (t) => { const l = byRule(t.dataset.k); if (l) decide(l, !attends(l)); },
   decide: (t) => decideFrom(t),
   fill: () => fillBySubgroup(),
@@ -192,6 +181,7 @@ const actions = {
   theme: (t, e) => setTheme(t.dataset.v, e.clientX || innerWidth / 2, e.clientY || innerHeight / 2),
   "sheet-close": () => closeSheet(),
   logout: async () => {
+    await dropPush();
     await sb.auth.signOut();
     for (const k of [CACHE_KEY, SEEN_KEY, "rozklad-trip", "rozklad-plan", "rozklad-config", "rozklad-lines-v1"]) localStorage.removeItem(k);
     location.reload();
@@ -205,18 +195,7 @@ document.addEventListener("click", (e) => {
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSheet(); });
 document.addEventListener("change", (e) => { if (e.target.id === "route-add") addRoute(e.target.value); });
 
-document.addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const f = e.target, L = S.login, signup = f.dataset.form === "signup";
-  const creds = { email: f.email.value.trim(), password: f.password.value };
-  Object.assign(L, { email: creds.email, busy: true, error: "" });
-  ui.render();
-  const { error } = signup ? await sb.auth.signUp(creds) : await sb.auth.signInWithPassword(creds);
-  L.busy = false;
-  if (error && signup) Object.assign(L, { mode: "signin", error: "Обліковий запис уже є. Увійди своїм паролем." });
-  else if (error) L.error = /fetch|network/i.test(error.message) ? "Немає звʼязку. Спробуй ще раз." : "Неправильна пошта або пароль.";
-  ui.render();
-});
+document.addEventListener("submit", (e) => { e.preventDefault(); submitAccount(e.target); });
 
 addEventListener("hashchange", () => go(location.hash.slice(1)));
 let ticking = false;
@@ -250,7 +229,7 @@ async function start() {
     if (!cached) ready = data;
     if (S.tab === "today") watchToday(true);
     if (S.tab === "settings") { refreshPush(); loadTokens(); }
-  } else ready = sb.rpc("account_exists").then(({ data }) => { S.login.mode = data === false ? "signup" : "signin"; ui.render(); });
+  } else ready = askSignup().then(() => ui.render());
   sb.auth.onAuthStateChange((_event, s) => {
     if (!s && savedSession()) return;          // немає мережі, але вхід ніхто не скасовував
     const was = !!S.session;
@@ -261,7 +240,6 @@ async function start() {
   if (ready) await settle(ready);        // є що показати — показуємо ще до першого малюнка сторінки
   reveal(() => {
     opened = true;
-    S.login.mode ??= "signin";
     ui.render();
     // Перший екран — одразу готовий: цифри не викочуються, смужки не ростуть. Безкінечні анімації не чіпаємо.
     for (const a of $("#view").getAnimations?.({ subtree: true }) ?? []) if (a.effect.getComputedTiming().endTime !== Infinity) a.finish();

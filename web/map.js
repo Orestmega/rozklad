@@ -56,13 +56,13 @@ export class MapView {
     this.next = [];
     this.layers = {};
     this.paths = [];
-    this.free = false;      // true — вибір місця: видно все місто
+    this.free = false;      // true — видно все місто: вибираємо місце або маршрутів ще немає
   }
 
   async mount() {
     await loadLeaflet();
     const map = this.map = L.map(this.el, {
-      zoomControl: false, attributionControl: false, center: [49.832, 23.995], zoom: 13,
+      zoomControl: false, attributionControl: false, center: [49.8397, 24.0297], zoom: 13,
       zoomSnap: 0, wheelPxPerZoomLevel: 110, maxBoundsViscosity: 0.9, bounceAtZoomLimits: false,
     });
     const view = this;
@@ -154,6 +154,7 @@ export class MapView {
    */
   setScene({ lines, trips, home }) {
     this.scene = { lines, trips, home };
+    if (!this.pickMode) this.#open(!trips.length);      // маршрутів ще немає — замість туману видно місто
     const g = this.layers.lines.clearLayers();
     const st = this.layers.stops.clearLayers();
     const pl = this.layers.places.clearLayers();
@@ -471,21 +472,23 @@ export class MapView {
   startPick(mode, stops = []) {
     this.pickMode = mode;
     this.allStops = stops;
-    this.free = true;
     clearTimeout(this.lim);
     this.map.setMaxBounds(null);
     this.map.setMinZoom(10);
-    this.el.classList.add("picking");
+    this.#open(true);
     this.tiles.refresh();
     if (mode === "stop") {
       if (this.map.getZoom() < 15) this.map.setZoom(15);
       this.#pickStops();
     }
   }
+  #open(on) {
+    this.free = on;
+    this.el.classList.toggle("open", on);
+  }
   stopPick() {
     this.pickMode = null;
-    this.free = false;
-    this.el.classList.remove("picking");
+    this.#open(false);
     this.layers.pick.clearLayers();
     this.tiles.refresh();
   }

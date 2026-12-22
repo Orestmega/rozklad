@@ -22,6 +22,12 @@ export function payload(n: Note) {
   });
 }
 
+/** Хто ввімкнув сповіщення хоч на одному пристрої. */
+export async function subscribers(admin: SupabaseClient) {
+  const { data } = await admin.from("push_subscriptions").select("user_id");
+  return [...new Set((data ?? []).map((s: any) => s.user_id as string))];
+}
+
 /** Надсилає всім підпискам користувача. Мертві підписки (404/410) видаляє. */
 export async function sendToUser(admin: SupabaseClient, userId: string, n: Note) {
   const { data: subs } = await admin.from("push_subscriptions").select("*").eq("user_id", userId);

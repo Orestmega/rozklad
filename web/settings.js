@@ -71,6 +71,9 @@ async function pushOff() {
   toast("Сповіщення вимкнено", true);
 }
 
+/** Вихід: сповіщення цього входу сюди більше не потрібні. Без мережі довго не чекаємо. */
+export const dropPush = () => (P.on ? Promise.race([pushOff().catch(() => {}), new Promise((r) => setTimeout(r, 2500))]) : null);
+
 async function pushTest() {
   P.busy = true; ui.render();
   const { data, error } = await sb.functions.invoke("push", { body: { action: "test" } });
@@ -164,6 +167,7 @@ export function renderSettings() {
       <div class="row"><p><b>Моя підгрупа</b><small>підказка для нових занять</small></p>${seg("subgroup", [[1, "1"], [2, "2"]], S.settings.subgroup)}</div>
       ${link("widget-open", "Віджет на iPhone", W.tokens?.length ? (W.tokens.some((t) => t.last_used_at) ? "працює" : "токен створено") : "ще не налаштовано")}
       <div class="row"><p><b>Обліковий запис</b><small>${esc(S.session?.user?.email)}</small></p><button class="link danger" data-action="logout">Вийти</button></div>
+      ${link("pass-open", "Змінити пароль", "щоб увійти на іншому пристрої")}
     </div></section>
     </div>
     <p class="foot">Розклад: <a href="https://dekanat.lnu.edu.ua/" target="_blank" rel="noopener">деканат ЛНУ</a>, ФЕС-31с. Транспорт: відкриті дані Львова, CC BY 4.0. Версія ${esc(CONFIG.version)}</p>`;

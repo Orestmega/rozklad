@@ -18,12 +18,12 @@ const db = { lessons: [], attendance_rules: [], day_settings: [], widget_tokens:
 const put = (l, date) => db.lessons.push({ ...l, date, id: `${date}|${l.rule_key}`, removed_at: null });
 if (scene !== "empty") for (const l of WEEK) for (const w of [-7, 0, 7]) if (w <= 0 || l.dow === 1) put(l, addDays(mon, w + l.dow - 1));
 const rule = (k, attend) => db.attendance_rules.push({ rule_key: k, attend, auto: false });
-const fresh = scene === "many" ? 9 : 1;
-const isNew = new Set(WEEK.filter((l) => l.type !== "ПрС").slice(0, fresh).map((l) => l.rule_key));
+const fresh = scene === "many" ? 9 : scene === "new" ? WEEK.length : 1;
+const isNew = new Set(WEEK.filter((l) => scene === "new" || l.type !== "ПрС").slice(0, fresh).map((l) => l.rule_key));
 for (const l of WEEK) if (!isNew.has(l.rule_key)) rule(l.rule_key, scene !== "idle" && (l.subgroup === "" || l.subgroup === "1" || l.subgroup === "спец"));
 
 // Сьогоднішні пари підлаштовано під сцену: за скільки хвилин перша.
-const lead = { day: 118, soon: 48, walk: 38, ride: 24, late: 14 }[scene];
+const lead = { day: 118, new: 118, soon: 48, walk: 38, ride: 24, late: 14 }[scene];
 let first = null;
 if (lead) {
   db.lessons = db.lessons.filter((l) => l.date !== today);
@@ -31,7 +31,7 @@ if (lead) {
   const mk = (i, subject, room, building, type) => {
     const s = start + i * 100 * MIN;
     const l = { dow, pair: i + 3, start_time: hhmm(s) + ":00", end_time: hhmm(s + 80 * MIN) + ":00", subject, type, teacher: "доцент Павлик Михайло Романович", subgroup: "", room, building, rule_key: `demo|${i}` };
-    put(l, today); rule(l.rule_key, true);
+    put(l, today); if (scene !== "new") rule(l.rule_key, true);
     return { ...l, start: s };
   };
   first = mk(0, "Мова програмування Java", "324/Т", "Т", "Лаб");
@@ -48,6 +48,7 @@ db.places = [
   { code: "Т", name: "Корпус Т", address: "вул. Генерала Тарнавського, 107", lat: 49.8276162, lon: 24.0415295 },
   { code: "Е", name: "Корпус Е", address: null, lat: null, lon: null },
 ];
+if (scene === "new") { db.places = db.places.filter((p) => p.code !== "home"); db.commute_options = []; }
 db.gtfs_routes = G.routes; db.gtfs_stops = G.stops; db.gtfs_shapes = G.shapes; db.gtfs_trips = G.trips; db.gtfs_stop_times = G.times;
 
 // ---------- Автобуси: їдуть лінією ~19 км/год ----------
@@ -94,6 +95,7 @@ const fn = {
     const settings = activeSettings(db.user_settings[0]);
     if (!l) return { now: t, settings, target: null, plan: null };
     const opts = db.commute_options.filter((o) => o.building === l.building && o.alight_stop_id);
+    if (!opts.length) return { now: t, settings, target: { id: "new", date: today, startTime: l.start_time.slice(0, 5), building: l.building, subject: l.subject }, plan: { status: "noroute" } };
     const plan = planTrip({ now: t, lessonStart: l.start, settings, gpsFresh: true, options: opts.map((o) => ({ id: o.id, routes: o.route_ids.map((id) => ({ id, short: name.get(id) })), walkToMin: o.walk_to_min, walkFromMin: o.walk_from_min, boardName: stop.get(o.board_stop_id).name, departures: departures(o, t - MIN, l.start) })) });
     return { now: t, settings, target: { id: `${today}|${l.rule_key}`, date: today, startTime: l.start_time.slice(0, 5), building: l.building, subject: l.subject }, plan, route: { alightName: stop.get(opts[0]?.alight_stop_id)?.name } };
   },
@@ -139,16 +141,24 @@ class Query {
   then(ok) { return new Promise((r) => setTimeout(r, 60 + lag)).then(() => ok(this.run())); }
 }
 
+// ---------- Вхід ----------
+// Пароль demo-pass підходить завжди; пошта demo@example.com уже зайнята. &closed=1 — реєстрацію закрито.
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+let session = scene === "login" ? null : { user: { email: "demo@example.com" } };
+const heard = [], no = (code) => ({ data: {}, error: { code, status: 400, message: code } });
+const enter = (email) => { session = { user: { email } }; for (const f of heard) f("SIGNED_IN", session); return { data: { session }, error: null }; };
+
 export function createClient() {
   return {
     from: (t) => new Query(t),
-    rpc: async () => ({ data: true, error: null }),
+    rpc: async () => { await wait(60 + lag); return q.has("closed") ? { data: null, error: { code: "PGRST202" } } : { data: true, error: null }; },
     functions: { invoke: async (n) => { await wait(250 + lag); return { data: n.startsWith("transit") ? fn.transit(n.includes("all=1")) : n === "plan" ? fn.plan() : { ok: true, results: [] }, error: null }; } },
     auth: {
-      getSession: () => (scene === "load" ? new Promise(() => {}) : Promise.resolve({ data: { session: scene === "login" ? null : { user: { email: "demo@example.com" } } } })),
-      onAuthStateChange: () => {}, signOut: async () => {},
-      signInWithPassword: async () => { await wait(700); return { error: { message: "Invalid login credentials" } }; },
+      getSession: () => (scene === "load" ? new Promise(() => {}) : Promise.resolve({ data: { session } })),
+      onAuthStateChange: (f) => heard.push(f), signOut: async () => {},
+      signInWithPassword: async ({ email, password }) => { await wait(700); return password === "demo-pass" ? enter(email) : no("invalid_credentials"); },
+      signUp: async ({ email }) => { await wait(700); return email === "demo@example.com" ? no("user_already_exists") : enter(email); },
+      updateUser: async ({ password }) => { await wait(700); return password === "demo-pass" ? no("same_password") : { data: { user: session.user }, error: null }; },
     },
   };
 }

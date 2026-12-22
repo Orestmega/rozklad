@@ -1,5 +1,5 @@
 // Екран «Сьогодні»: наступна пара, коли виходити (жива лінія), решта дня.
-import { S, sb, ui, $, esc, icon, hm, minutes, nowMinutes, clock, fullDate, dayWord, bigTime, fold, foldButton, kyivToday } from "./core.js";
+import { S, sb, ui, $, esc, icon, hm, minutes, nowMinutes, clock, fullDate, dayWord, bigTime, seg, fold, foldButton, kyivToday } from "./core.js";
 import { subjectIcon } from "./lib/icons.js";
 import { typeName, stopShort } from "./lib/week.js";
 import { routeNo } from "./lib/vehicles.js";
@@ -170,9 +170,16 @@ function calm() {
   return `<section class="calm" data-key="calm"><div class="scene" data-key="idle" data-keep>${idleSvg()}</div><h2>${title}</h2><p>${sub}</p>${all.length && none ? '<a class="btn" href="#week">Вибрати пари</a>' : ""}</section>`;
 }
 
+/** Новий вхід, ще жодного рішення: починаємо з підгрупи, а про дорогу застосунок підкаже далі сам. */
+const begin = () => `<section class="calm" data-key="calm"><div class="scene" data-key="idle" data-keep>${idleSvg()}</div>
+  <h2>Яка в тебе підгрупа?</h2><p>Увімкну її пари та спільні. Змінити можна будь-коли в «Тижні».</p>
+  ${seg("subgroup", [[1, "Перша"], [2, "Друга"]], S.settings.subgroup)}
+  <button class="btn" data-action="fill">Розставити пари</button></section>`;
+
 export function renderToday() {
-  const n = nextLesson();
-  return `<header class="top"><div><p class="over">${fullDate(kyivToday())}</p><h1>Сьогодні</h1></div></header>
+  const n = nextLesson(), top = `<header class="top"><div><p class="over">${fullDate(kyivToday())}</p><h1>Сьогодні</h1></div></header>`;
+  if (!S.rules.size && template().length) return top + begin();
+  return `${top}
     ${fresh()}
     ${n ? `<div class="duo" data-key="duo">${hero(n)}${leaveCard()}</div>${rest(n)}` : calm()}`;
 }

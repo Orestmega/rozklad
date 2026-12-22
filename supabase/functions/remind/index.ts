@@ -2,7 +2,7 @@
 // за бажанням «виходь» і «вечірній підсумок». Без дублів: спершу запис у push_log (унікальний), потім надсилання.
 import { createClient } from "npm:@supabase/supabase-js@2.120.0";
 import { buildPlan, loadUser } from "../_shared/plan-core.ts";
-import { sendToUser, type Note } from "../_shared/push.ts";
+import { sendToUser, subscribers, type Note } from "../_shared/push.ts";
 import { CORS, json } from "../_shared/http.ts";
 import { kyivSeconds } from "../_shared/kyivtime.js";
 import { addDays } from "../_shared/timetable.js";
@@ -21,16 +21,7 @@ async function once(userId: string, kind: string, ref: string, note: Note) {
   return { kind, sent: ok, subs: res.length };
 }
 
-Deno.serve(async (req) => {
-  if (req.method === "OPTIONS") return new Response(null, { headers: CORS });
-  const secret = Deno.env.get("CRON_SECRET");
-  if (!secret || req.headers.get("x-cron-secret") !== secret) return json({ error: "unauthorized" }, 401);
-
-  const { data: subs } = await admin.from("push_subscriptions").select("user_id").limit(1);
-  const userId = subs?.[0]?.user_id;
-  if (!userId) return json({ ok: true, idle: "no subscriptions" });
-
-  const now = Date.now();
+async function remind(userId: string, now: number) {
   const sec = kyivSeconds(new Date(now));
   const actions: unknown[] = [];
 
@@ -39,7 +30,7 @@ Deno.serve(async (req) => {
   const t = light.target;
   const soon = t && t.date === light.today && t.start - now <= 3 * 3600 * 1000;
   const evening = sec >= 20 * 3600 && sec < 20 * 3600 + 10 * 60;
-  if (!soon && !evening) return json({ ok: true, idle: true });
+  if (!soon && !evening) return actions;
 
   if (soon) {
     const p = await buildPlan(admin, userId, { now });
@@ -85,5 +76,16 @@ Deno.serve(async (req) => {
       }));
     }
   }
-  return json({ ok: true, actions });
+  return actions;
+}
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response(null, { headers: CORS });
+  const secret = Deno.env.get("CRON_SECRET");
+  if (!secret || req.headers.get("x-cron-secret") !== secret) return json({ error: "unauthorized" }, 401);
+
+  // Кожному своє: помилка в одного не лишає без нагадувань інших.
+  const now = Date.now(), users = await subscribers(admin);
+  const done = await Promise.all(users.map((id) => remind(id, now).catch((e) => { console.error("remind", e); return [{ error: String(e).slice(0, 200) }]; })));
+  return json({ ok: true, users: users.length, actions: done.flat() });
 });

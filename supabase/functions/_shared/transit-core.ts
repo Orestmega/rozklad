@@ -8,18 +8,19 @@ import { carFinder, chainTrips, HORIZON } from "./runs.js";
 export const provider = uaGisProvider;
 export const FRESH_SEC = 120;
 
-// Кеш фідів на 10 с у межах екземпляра функції.
-let cache: { at: number; data: any } | null = null;
-export async function feeds() {
-  if (cache && Date.now() - cache.at < 10_000) return cache.data;
+// Кеш фідів на 10 с у межах екземпляра функції. Зберігаємо сам запит: хто прийшов, поки він триває, чекає на нього ж.
+let cache: { at: number; data: Promise<any> } | null = null;
+export function feeds() {
+  if (!cache || Date.now() - cache.at >= 10_000) cache = { at: Date.now(), data: load() };
+  return cache.data;
+}
+async function load() {
   const [v, t] = await Promise.allSettled([provider.fetchVehicles(), provider.fetchTripUpdates()]);
-  const data = {
+  return {
     vehicles: v.status === "fulfilled" ? v.value : null,
     trips: t.status === "fulfilled" ? t.value : null,
     error: [v, t].filter((x) => x.status === "rejected").map((x: any) => String(x.reason)).join("; ") || null,
   };
-  cache = { at: Date.now(), data };
-  return data;
 }
 
 export interface TransitOpts { all?: boolean; day?: string; fromSec?: number; toSec?: number; limit?: number; building?: string; withAlightOnly?: boolean }

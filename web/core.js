@@ -33,7 +33,7 @@ export const S = {
   offline: false,
   syncing: false,
   open: new Set(),    // розгорнуті блоки
-  login: { mode: null, email: "", busy: false, error: "" },
+  login: { mode: "signin", open: false, email: "", peek: false, busy: false, error: "" },
 };
 
 /** Екрани не знають одне про одного: перемалювати сторінку просять тут. */
